@@ -1,0 +1,93 @@
+{
+ "version": 2,
+ "country": "IL",
+ "generatedAt": "2026-12-05T06:08:02+00:00",
+ "stores": [
+  {
+   "id": "terminalx",
+   "name": "Terminal X",
+   "base": "https://www.terminalx.com",
+   "items": 12279
+  },
+  {
+   "id": "castro",
+   "name": "Castro",
+   "base": "https://www.castro.com",
+   "items": 1791
+  }
+ ],
+ "shards": [
+  {
+   "path": "shards/castro-men-0.json",
+   "store": "castro",
+   "audience": "men",
+   "items": 779,
+   "bytes": 1132661,
+   "hash": "1f0c051841dee00e"
+  },
+  {
+   "path": "shards/castro-other-0.json",
+   "store": "castro",
+   "audience": "other",
+   "items": 63,
+   "bytes": 61101,
+   "hash": "80dac8989dab85f7"
+  },
+  {
+   "path": "shards/castro-women-0.json",
+   "store": "castro",
+   "audience": "women",
+   "items": 949,
+   "bytes": 1437875,
+   "hash": "314f60d945e46194"
+  },
+  {
+   "path": "shards/terminalx-men-0.json",
+   "store": "terminalx",
+   "audience": "men",
+   "items": 1884,
+   "bytes": 3711172,
+   "hash": "92a666d3484d9dcc"
+  },
+  {
+   "path": "shards/terminalx-men-1.json",
+   "store": "terminalx",
+   "audience": "men",
+   "items": 2017,
+   "bytes": 3981754,
+   "hash": "ea37963d7ff2348c"
+  },
+  {
+   "path": "shards/terminalx-other-0.json",
+   "store": "terminalx",
+   "audience": "other",
+   "items": 1012,
+   "bytes": 1910867,
+   "hash": "d96642213e0d9a10"
+  },
+  {
+   "path": "shards/terminalx-women-0.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2478,
+   "bytes": 4824816,
+   "hash": "166a6dd3d45feac0"
+  },
+  {
+   "path": "shards/terminalx-women-1.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2435,
+   "bytes": 4761534,
+   "hash": "80524399c7da42af"
+  },
+  {
+   "path": "shards/terminalx-women-2.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2453,
+   "bytes": 4791214,
+   "hash": "a58971d0ba2283bf"
+  }
+ ]
+}
