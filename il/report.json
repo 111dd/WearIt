@@ -1,0 +1,68 @@
+{
+  "generatedAt": "2026-12-12T13:54:52+00:00",
+  "stores": {
+    "terminalx": {
+      "name": "Terminal X",
+      "status": "ok",
+      "source": "sitemap",
+      "items": 14665,
+      "productUrls": 98982,
+      "scheduled": 3600,
+      "attempted": 2591,
+      "fetched": 2591,
+      "refreshed": 2591,
+      "added": 278,
+      "failed": 0,
+      "notProducts": 0,
+      "waitingNew": 70762,
+      "notFetched": 7316,
+      "skipped": {
+        "kids": 4451,
+        "not-wearable": 168,
+        "gone": 23,
+        "not-product": 2,
+        "unavailable": 586
+      },
+      "outOfTime": true,
+      "verifiedDiscounts": 8061,
+      "missingImages": 0,
+      "seconds": 5401,
+      "log": [
+        "shopify page 1 failed: HTTP Error 404: Not Found; using incremental sitemap fallback",
+        "time limit reached after 2591 of 3600 pages; the rest wait for the next run"
+      ]
+    },
+    "castro": {
+      "name": "Castro",
+      "status": "ok",
+      "source": "sitemap",
+      "items": 1673,
+      "productUrls": 2817,
+      "scheduled": 1200,
+      "attempted": 1200,
+      "fetched": 1200,
+      "refreshed": 1198,
+      "added": 27,
+      "failed": 0,
+      "notProducts": 2,
+      "waitingNew": 0,
+      "notFetched": 562,
+      "skipped": {
+        "not-wearable": 59,
+        "kids": 282,
+        "not-product": 155,
+        "unavailable": 86
+      },
+      "outOfTime": false,
+      "verifiedDiscounts": 334,
+      "missingImages": 0,
+      "seconds": 4617,
+      "log": [
+        "shopify page 1 failed: Expecting value: line 1 column 1 (char 0); using incremental sitemap fallback"
+      ]
+    }
+  },
+  "shards": 10,
+  "items": 16338,
+  "legacyItems": 8000
+}

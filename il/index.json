@@ -1,0 +1,101 @@
+{
+ "version": 2,
+ "country": "IL",
+ "generatedAt": "2026-12-12T13:54:52+00:00",
+ "stores": [
+  {
+   "id": "terminalx",
+   "name": "Terminal X",
+   "base": "https://www.terminalx.com",
+   "items": 14665
+  },
+  {
+   "id": "castro",
+   "name": "Castro",
+   "base": "https://www.castro.com",
+   "items": 1673
+  }
+ ],
+ "shards": [
+  {
+   "path": "shards/castro-men-0.json",
+   "store": "castro",
+   "audience": "men",
+   "items": 754,
+   "bytes": 1099348,
+   "hash": "89b73d331ae9ef51"
+  },
+  {
+   "path": "shards/castro-other-0.json",
+   "store": "castro",
+   "audience": "other",
+   "items": 64,
+   "bytes": 64122,
+   "hash": "fab0216e84d4844d"
+  },
+  {
+   "path": "shards/castro-women-0.json",
+   "store": "castro",
+   "audience": "women",
+   "items": 855,
+   "bytes": 1312367,
+   "hash": "e4e404a2ef67adc5"
+  },
+  {
+   "path": "shards/terminalx-men-0.json",
+   "store": "terminalx",
+   "audience": "men",
+   "items": 2252,
+   "bytes": 4415487,
+   "hash": "e103392cdea6cb85"
+  },
+  {
+   "path": "shards/terminalx-men-1.json",
+   "store": "terminalx",
+   "audience": "men",
+   "items": 2362,
+   "bytes": 4632399,
+   "hash": "85cd10f0584fd375"
+  },
+  {
+   "path": "shards/terminalx-other-0.json",
+   "store": "terminalx",
+   "audience": "other",
+   "items": 1086,
+   "bytes": 2047214,
+   "hash": "cc2d8af3bf2961e7"
+  },
+  {
+   "path": "shards/terminalx-women-0.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2243,
+   "bytes": 4345868,
+   "hash": "f9d25371d94b1f4d"
+  },
+  {
+   "path": "shards/terminalx-women-1.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2219,
+   "bytes": 4270425,
+   "hash": "27b9817df9d9b114"
+  },
+  {
+   "path": "shards/terminalx-women-2.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2248,
+   "bytes": 4337795,
+   "hash": "0166182908e8993e"
+  },
+  {
+   "path": "shards/terminalx-women-3.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2255,
+   "bytes": 4341253,
+   "hash": "129693fa1c378def"
+  }
+ ]
+}
