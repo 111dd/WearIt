@@ -1,0 +1,117 @@
+{
+ "version": 2,
+ "country": "IL",
+ "generatedAt": "2026-12-19T03:58:24+00:00",
+ "stores": [
+  {
+   "id": "terminalx",
+   "name": "Terminal X",
+   "base": "https://www.terminalx.com",
+   "items": 17363
+  },
+  {
+   "id": "castro",
+   "name": "Castro",
+   "base": "https://www.castro.com",
+   "items": 1694
+  }
+ ],
+ "shards": [
+  {
+   "path": "shards/castro-men-0.json",
+   "store": "castro",
+   "audience": "men",
+   "items": 764,
+   "bytes": 1118415,
+   "hash": "4bf15d1d98b51540"
+  },
+  {
+   "path": "shards/castro-other-0.json",
+   "store": "castro",
+   "audience": "other",
+   "items": 64,
+   "bytes": 64259,
+   "hash": "b4b6a3516b861efc"
+  },
+  {
+   "path": "shards/castro-women-0.json",
+   "store": "castro",
+   "audience": "women",
+   "items": 866,
+   "bytes": 1331168,
+   "hash": "91841d6c41a52256"
+  },
+  {
+   "path": "shards/terminalx-men-0.json",
+   "store": "terminalx",
+   "audience": "men",
+   "items": 2025,
+   "bytes": 4020120,
+   "hash": "96e2de6bed6abbc8"
+  },
+  {
+   "path": "shards/terminalx-men-1.json",
+   "store": "terminalx",
+   "audience": "men",
+   "items": 1972,
+   "bytes": 3909339,
+   "hash": "9453449bae627ae6"
+  },
+  {
+   "path": "shards/terminalx-men-2.json",
+   "store": "terminalx",
+   "audience": "men",
+   "items": 1963,
+   "bytes": 3904719,
+   "hash": "3b0c1b70233f3b72"
+  },
+  {
+   "path": "shards/terminalx-other-0.json",
+   "store": "terminalx",
+   "audience": "other",
+   "items": 1241,
+   "bytes": 2351507,
+   "hash": "4900df940a7a6a97"
+  },
+  {
+   "path": "shards/terminalx-women-0.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 1999,
+   "bytes": 3831017,
+   "hash": "c10ab09151f1d5c9"
+  },
+  {
+   "path": "shards/terminalx-women-1.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2095,
+   "bytes": 4033409,
+   "hash": "8d670e65279c1c36"
+  },
+  {
+   "path": "shards/terminalx-women-2.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 1992,
+   "bytes": 3858246,
+   "hash": "88bd56ba753924f9"
+  },
+  {
+   "path": "shards/terminalx-women-3.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 1998,
+   "bytes": 3905448,
+   "hash": "7bb4514710f72ffd"
+  },
+  {
+   "path": "shards/terminalx-women-4.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2078,
+   "bytes": 4035958,
+   "hash": "15a85cb026f20f54"
+  }
+ ]
+}
