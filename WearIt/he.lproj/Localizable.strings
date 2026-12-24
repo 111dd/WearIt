@@ -854,6 +854,8 @@
 "calendar_next_week" = "שבוע הבא";
 "calendar_show_month" = "הצג חודש";
 "calendar_show_week" = "הצג שבוע";
+"calendar_most_worn_format" = "הכי נלבש ב%@";
+"calendar_most_worn_days_format" = "%d ימים";
 "day_yesterday" = "אתמול";
 "a11y_day_has_outfit" = "לוק מתוכנן";
 "a11y_day_worn" = "נלבש";

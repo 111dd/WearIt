@@ -70,6 +70,7 @@ enum AccountDataService {
         center.removeAllDeliveredNotifications()
 
         ImageStore.deleteAll()
+        CalendarLookRenderer.removeAll()
         removeAppSupportFolder("WearItFeaturePrints")
 
         WidgetCenter.shared.reloadAllTimelines()

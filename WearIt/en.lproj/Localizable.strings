@@ -835,6 +835,8 @@
 "calendar_next_week" = "Next week";
 "calendar_show_month" = "Show month";
 "calendar_show_week" = "Show week";
+"calendar_most_worn_format" = "Most worn in %@";
+"calendar_most_worn_days_format" = "%d days";
 "day_yesterday" = "Yesterday";
 "a11y_day_has_outfit" = "Look planned";
 "a11y_day_worn" = "Worn";

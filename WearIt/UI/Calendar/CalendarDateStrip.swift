@@ -4,9 +4,10 @@ import SwiftUI
 //  CalendarDateStrip.swift
 //  WearIt
 //
-//  Time navigation for the calendar tab. Collapsed: a single week row so the
-//  selected day's look stays above the fold. Expanded: a full month grid.
-//  Both modes annotate days with the same indicator dots.
+//  Time navigation for the calendar tab. Expanded: a month where every day
+//  shows its look (solid = worn, faded = planned) and the most worn piece.
+//  Tapping a day there opens it. Collapsed: a single week row with indicator
+//  dots, so the selected day's look stays above the fold.
 //
 
 // MARK: - Day Indicators
@@ -19,6 +20,16 @@ struct CalendarDayIndicators: Equatable {
     var isEmpty: Bool { !hasOutfit && !wasWorn && !hasPhotos }
 }
 
+// MARK: - Month Content
+
+/// What the month grid asks for. Called only for the days it shows.
+struct CalendarMonthContent {
+    /// The day passed in is normalized to start-of-day.
+    let look: (Date) -> CalendarDayLook?
+    let mostWorn: (DateInterval) -> (garment: Garment, days: Int)?
+    let onMissingPhotos: ([UUID]) -> Void
+}
+
 // MARK: - Date Strip
 
 struct CalendarDateStrip: View {
@@ -26,6 +37,7 @@ struct CalendarDateStrip: View {
     @Binding var isExpanded: Bool
     /// Keys must be normalized to start-of-day.
     let indicators: [Date: CalendarDayIndicators]
+    let month: CalendarMonthContent
 
     /// Start of the displayed week (collapsed) or month (expanded).
     @State private var anchor: Date
@@ -35,10 +47,12 @@ struct CalendarDateStrip: View {
     private let calendar = Calendar.current
     private static let cellHeight: CGFloat = 50
 
-    init(selectedDate: Binding<Date>, isExpanded: Binding<Bool>, indicators: [Date: CalendarDayIndicators]) {
+    init(selectedDate: Binding<Date>, isExpanded: Binding<Bool>,
+         indicators: [Date: CalendarDayIndicators], month: CalendarMonthContent) {
         _selectedDate = selectedDate
         _isExpanded = isExpanded
         self.indicators = indicators
+        self.month = month
         let calendar = Calendar.current
         let start = isExpanded.wrappedValue
             ? calendar.dateInterval(of: .month, for: selectedDate.wrappedValue)?.start
@@ -51,8 +65,11 @@ struct CalendarDateStrip: View {
             header
             weekdayHeader
             if isExpanded {
-                monthGrid
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                VStack(spacing: DS.Spacing.sm) {
+                    monthGrid
+                    mostWornRow
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             } else {
                 weekRow
                     .transition(.opacity)
@@ -79,9 +96,7 @@ struct CalendarDateStrip: View {
 
             Button {
                 DS.haptic(0.3)
-                withAnimation(reduceMotion ? nil : DS.Animation.standard) {
-                    isExpanded.toggle()
-                }
+                show(selectedDate, expanded: !isExpanded)
             } label: {
                 HStack(spacing: DS.Spacing.xxs) {
                     Text(periodTitle)
@@ -179,17 +194,97 @@ struct CalendarDateStrip: View {
 
     private var monthGrid: some View {
         let days = monthDays()
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
-        return LazyVGrid(columns: columns, spacing: DS.Spacing.xxs) {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 0, alignment: .top), count: 7)
+        return LazyVGrid(columns: columns, spacing: DS.Spacing.xs) {
             ForEach(days.indices, id: \.self) { index in
                 if let day = days[index] {
-                    dayCell(for: day)
+                    monthDayCell(for: day)
                 } else {
                     Color.clear.frame(height: Self.cellHeight)
                 }
             }
         }
         .animation(reduceMotion ? nil : DS.Animation.fast, value: anchor)
+    }
+
+    /// A day in the month: its number and, when there is one, the look itself.
+    /// A week without any look keeps the short height of a plain number row.
+    private func monthDayCell(for day: Date) -> some View {
+        let isSelected = calendar.isDate(day, inSameDayAs: selectedDate)
+        let isToday = calendar.isDateInToday(day)
+        let look = month.look(day)
+        // VoiceOver describes the look on screen, which may be the evening's.
+        var dayIndicators = indicators[day] ?? CalendarDayIndicators()
+        dayIndicators.hasOutfit = look != nil
+        dayIndicators.wasWorn = look?.isWorn == true
+
+        return Button {
+            // The day's card sits below the tall month, so opening a day folds the month.
+            DS.haptic(0.3)
+            show(day, expanded: false)
+        } label: {
+            VStack(spacing: DS.Spacing.xxs) {
+                Text("\(calendar.component(.day, from: day))")
+                    .font(.footnote.weight(isSelected || isToday ? .bold : .regular))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .foregroundStyle(numberColor(isSelected: isSelected, isToday: isToday))
+                    .frame(width: 26, height: 26)
+                    .background { numberBackground(isSelected: isSelected, isToday: isToday) }
+                    .overlay(alignment: .topTrailing) {
+                        if dayIndicators.hasPhotos { indicatorDot(.purple) }
+                    }
+
+                if let look {
+                    CalendarLookThumbnail(look: look, onMissingPhotos: month.onMissingPhotos)
+                        .padding(.horizontal, 1)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: Self.cellHeight, alignment: .top)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel(for: day, indicators: dayIndicators, look: look))
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    /// Switches between month and week in one step. Letting `onChange` fix the
+    /// anchor afterwards would flash the first week of the month.
+    private func show(_ day: Date, expanded: Bool) {
+        withAnimation(reduceMotion ? nil : DS.Animation.standard) {
+            anchor = calendar.dateInterval(of: expanded ? .month : .weekOfYear, for: day)?.start ?? day
+            selectedDate = day
+            isExpanded = expanded
+        }
+    }
+
+    // MARK: Most Worn
+
+    @ViewBuilder
+    private var mostWornRow: some View {
+        if let interval = calendar.dateInterval(of: .month, for: anchor), let best = month.mostWorn(interval) {
+            let monthName = Self.monthNameFormatter.string(from: anchor)
+            HStack(spacing: DS.Spacing.sm) {
+                DSGarmentThumbnail(best.garment, size: .small)
+                VStack(alignment: .leading, spacing: DS.Spacing.xxxs) {
+                    Text(String(format: String(localized: "calendar_most_worn_format"), monthName))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(best.garment.displayTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: DS.Spacing.xs)
+                Text(String(format: String(localized: "calendar_most_worn_days_format"), best.days))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            .padding(.top, DS.Spacing.sm)
+            .overlay(alignment: .top) { Divider() }
+            .accessibilityElement(children: .combine)
+        }
     }
 
     // MARK: Day Cell
@@ -210,13 +305,7 @@ struct CalendarDateStrip: View {
                     .font(.subheadline.weight(isSelected || isToday ? .bold : .regular))
                     .foregroundStyle(numberColor(isSelected: isSelected, isToday: isToday))
                     .frame(width: 34, height: 34)
-                    .background {
-                        if isSelected {
-                            Circle().fill(Color.accentColor)
-                        } else if isToday {
-                            Circle().strokeBorder(Color.accentColor, lineWidth: 1.5)
-                        }
-                    }
+                    .background { numberBackground(isSelected: isSelected, isToday: isToday) }
 
                 indicatorDots(dayIndicators)
             }
@@ -232,6 +321,15 @@ struct CalendarDateStrip: View {
         if isSelected { return DS.Accent.onFill }
         if isToday { return .accentColor }
         return .primary
+    }
+
+    @ViewBuilder
+    private func numberBackground(isSelected: Bool, isToday: Bool) -> some View {
+        if isSelected {
+            Circle().fill(Color.accentColor)
+        } else if isToday {
+            Circle().strokeBorder(Color.accentColor, lineWidth: 1.5)
+        }
     }
 
     private func indicatorDots(_ dayIndicators: CalendarDayIndicators) -> some View {
@@ -319,13 +417,21 @@ struct CalendarDateStrip: View {
         return formatter
     }()
 
+    /// Month name on its own, for "Most worn in December".
+    private static let monthNameFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("LLLL")
+        return formatter
+    }()
+
     private static let fullDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .full
         return formatter
     }()
 
-    private func accessibilityLabel(for day: Date, indicators dayIndicators: CalendarDayIndicators) -> String {
+    private func accessibilityLabel(for day: Date, indicators dayIndicators: CalendarDayIndicators,
+                                    look: CalendarDayLook? = nil) -> String {
         var parts = [Self.fullDateFormatter.string(from: day)]
         if dayIndicators.wasWorn {
             parts.append(String(localized: "a11y_day_worn"))
@@ -335,6 +441,7 @@ struct CalendarDateStrip: View {
         if dayIndicators.hasPhotos {
             parts.append(String(localized: "a11y_day_has_photos"))
         }
+        parts += look?.pieces.map(\.title) ?? []
         return parts.joined(separator: ", ")
     }
 }

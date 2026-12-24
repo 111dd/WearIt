@@ -8,8 +8,8 @@ import EventKit
 //  CalendarLookView.swift
 //  WearIt
 //
-//  Calendar tab: a week strip (expandable to a month) above a single card
-//  for the selected day. The planner owns the next 3 days; this tab is the
+//  Calendar tab: a month of looks that folds into a week strip, above a single
+//  card for the selected day. The planner owns the next 3 days; this tab is the
 //  journal — look, photos, wear status, and a short reflection per day.
 //
 
@@ -21,7 +21,9 @@ struct CalendarLookView: View {
     @EnvironmentObject private var weather: WeatherCenter
 
     @State private var selectedDate: Date = Date()
-    @State private var isStripExpanded = false
+    /// The tab opens on the month of looks. Tapping a day folds it into the week.
+    @State private var isStripExpanded = true
+    @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var photosPickerItems: [PhotosPickerItem] = []
     @State private var showCamera = false
     @State private var showDatePicker = false
@@ -157,11 +159,7 @@ struct CalendarLookView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                CalendarDateStrip(
-                    selectedDate: $selectedDate,
-                    isExpanded: $isStripExpanded,
-                    indicators: dayIndicators
-                )
+                dateStrip
 
                 if let trip = featuredTrip {
                     tripBanner(trip)
@@ -184,6 +182,7 @@ struct CalendarLookView: View {
             .padding(.bottom, 100)
             .animation(reduceMotion ? nil : DS.Animation.standard, value: selectedDay)
         }
+        .scrollPosition($scrollPosition)
         .scrollDismissesKeyboard(.interactively)
         .scrollContentBackground(.hidden)
         .navigationTitle(String(localized: "nav_calendar"))
@@ -298,6 +297,103 @@ struct CalendarLookView: View {
             }
         }
         .animation(reduceMotion ? nil : DS.Animation.standard, value: statusToast)
+    }
+
+    // MARK: - Month of looks
+
+    private var dateStrip: some View {
+        // The first plan of a day wins, as in `planForSelectedDay`.
+        let plans = Dictionary(dayPlans.map { (calendar.startOfDay(for: $0.date), $0) },
+                               uniquingKeysWith: { first, _ in first })
+        let lookup = garmentsByID
+        return CalendarDateStrip(
+            selectedDate: $selectedDate,
+            isExpanded: $isStripExpanded,
+            indicators: dayIndicators,
+            month: CalendarMonthContent(
+                look: { day in Self.monthLook(for: plans[day], lookup: lookup) },
+                mostWorn: { interval in Self.mostWorn(in: interval, plans: plans, lookup: lookup) },
+                onMissingPhotos: { ids in downloadPhotos(for: ids) }
+            )
+        )
+        .onChange(of: isStripExpanded) { _, isExpanded in
+            // The month is much taller than the week: bring the opened day into view.
+            guard !isExpanded else { return }
+            withAnimation(reduceMotion ? nil : DS.Animation.standard) {
+                scrollPosition.scrollTo(edge: .top)
+            }
+        }
+    }
+
+    private typealias LookItems = [(slot: OutfitSlot, garment: Garment)]
+
+    /// The day's looks that weren't marked "not worn", day look first.
+    private static func looks(for plan: DayPlan, lookup: [UUID: Garment]) -> [(items: LookItems, isWorn: Bool)] {
+        let hasEvening = plan.eveningEnabled == true || !plan.eveningSlotAssignments.isEmpty
+        let candidates: [(items: LookItems, status: LookWearStatus?)] = [
+            (dayItems(for: plan, lookup: lookup), plan.resolvedDayLookWearStatus),
+            (hasEvening ? eveningItems(for: plan, lookup: lookup) : [], plan.eveningLookWearStatus),
+        ]
+        return candidates
+            .filter { !$0.items.isEmpty && $0.status != .notWorn }
+            .map { ($0.items, $0.status == .worn) }
+    }
+
+    /// One look per day: a worn one if there is one, otherwise what was planned.
+    private static func monthLook(for plan: DayPlan?, lookup: [UUID: Garment]) -> CalendarDayLook? {
+        guard let plan else { return nil }
+        let looks = looks(for: plan, lookup: lookup)
+        guard let look = looks.first(where: { $0.isWorn }) ?? looks.first else { return nil }
+        let pieces = look.items.map { item in
+            CalendarDayLook.Piece(
+                garmentID: item.garment.id,
+                role: monthRole(slot: item.slot, garment: item.garment),
+                imagePath: item.garment.imagePath,
+                thumbnailPath: item.garment.thumbnailPath,
+                icon: item.garment.category.icon,
+                title: item.garment.displayTitle
+            )
+        }
+        return CalendarDayLook(pieces: pieces, isWorn: look.isWorn)
+    }
+
+    private static func monthRole(slot: OutfitSlot, garment: Garment) -> CalendarDayLook.Role {
+        if garment.itemType?.isOnePiece == true { return .onePiece }
+        switch slot {
+        case .top: return .top
+        case .bottom: return .bottom
+        case .shoes: return .shoes
+        case .outer: return .outer
+        case .onePiece: return .onePiece
+        case .accessory, .accessory2, .accessory3, .accessory4, .accessory5, .accessory6: return .accessory
+        }
+    }
+
+    /// Counts days with a look marked as worn, so it always agrees with the solid looks in the grid.
+    private static func mostWorn(in interval: DateInterval, plans: [Date: DayPlan],
+                                 lookup: [UUID: Garment]) -> (garment: Garment, days: Int)? {
+        var wornDays: [Date: Set<UUID>] = [:]
+        for (day, plan) in plans where day >= interval.start && day < interval.end {
+            let worn = looks(for: plan, lookup: lookup).filter { $0.isWorn }
+            wornDays[day] = Set(worn.flatMap { $0.items.map(\.garment.id) })
+        }
+        guard let best = CalendarMostWorn.find(in: wornDays), let garment = lookup[best.garmentID] else { return nil }
+        return (garment, best.days)
+    }
+
+    /// Photos that haven't reached this device yet, same as the wardrobe's thumbnails.
+    private func downloadPhotos(for ids: [UUID]) {
+        let lookup = garmentsByID
+        for garment in ids.compactMap({ lookup[$0] }) {
+            CloudKitImageSyncService.shared.ensureLocalMainImage(
+                garmentID: garment.id,
+                imagePath: garment.imagePath,
+                thumbnailPath: garment.thumbnailPath,
+                updateThumbnail: { newPath in
+                    if let newPath { garment.thumbnailPath = newPath }
+                }
+            )
+        }
     }
 
     // MARK: - Day navigation
