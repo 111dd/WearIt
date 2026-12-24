@@ -199,6 +199,38 @@ enum ImageStore {
         return framed
     }
 
+    // MARK: - Miniatures
+
+    private static let miniatureMaxPixelSize: CGFloat = 240
+
+    /// A very small, trimmed copy for the calendar month. Unlike the stored JPEG
+    /// thumbnail it keeps a cutout's transparency. Decoding full-size cutouts by
+    /// the dozen is slow, so the copy is kept in Caches. Call off-main.
+    static func loadMiniature(path: String) -> UIImage? {
+        guard let source = fileURL(path: path) else { return nil }
+        let stored = miniatureURL(for: path)
+        if let stored, let data = try? Data(contentsOf: stored), let image = UIImage(data: data) {
+            return image
+        }
+        guard let image = downsample(url: source, maxPixelSize: miniatureMaxPixelSize) else { return nil }
+        let trimmed = GarmentPhotoFraming.trimmed(image)
+        if let stored, let data = trimmed.pngData() {
+            try? FileManager.default.createDirectory(at: stored.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            try? data.write(to: stored, options: .atomic)
+        }
+        return trimmed
+    }
+
+    private static var miniaturesFolder: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("WearItMiniatures", isDirectory: true)
+    }
+
+    private static func miniatureURL(for path: String) -> URL? {
+        miniaturesFolder?.appendingPathComponent(path + ".png")
+    }
+
     /// ImageIO downsample from an absolute file URL. Safe off the main actor.
     static func downsample(url: URL, maxPixelSize: CGFloat) -> UIImage? {
         let state = signposter.beginInterval("downsample")
@@ -249,10 +281,16 @@ enum ImageStore {
         if let dir = try? baseURL() {
             try? FileManager.default.removeItem(at: dir)
         }
+        if let miniaturesFolder {
+            try? FileManager.default.removeItem(at: miniaturesFolder)
+        }
     }
 
     static func delete(path: String) {
         evictCacheKeys(for: path)
+        if let miniature = miniatureURL(for: path) {
+            try? FileManager.default.removeItem(at: miniature)
+        }
         guard let url = try? baseURL().appendingPathComponent(path) else { return }
         try? FileManager.default.removeItem(at: url)
     }

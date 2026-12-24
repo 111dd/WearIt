@@ -6,6 +6,11 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
+## 2026-12-24 — The calendar month shows looks, not dots
+- **Did:** Every month cell draws the day's look as one small image (`CalendarLookThumbnail`, `CalendarLookRenderer`). Tapping a day folds the month into the week.
+- **Why:** Dots say that something was planned, not what. The month is about 550 pt tall now, so the day card is below the fold and a tap that only moved the selection would look like nothing happened.
+- **Watch:** Stored garment thumbnails are JPEG and have no transparency: use `ImageStore.loadMiniature` for small cutouts, not `loadGarmentPreview`. Change `anchor`, `selectedDate` and `isExpanded` together (`show(_:expanded:)`); fixing the anchor in `onChange` flashes the wrong week. Grid cells are reused between months, so a cell must check that its image belongs to its current look.
+
 ## 2026-12-24 — Owning a lot of something is taste, not a reason against it
 - **Did:** `redundancy` in `PurchaseScorer` counts only repeats of type, color and brand; `colorHabit`, `brandLove`, `typeFamilies`, `inSeason`; category costs in `diversified` follow the wardrobe.
 - **Why:** with many similar items the old penalty reached its maximum and removed them all. Invented wardrobes of ten items never showed it.
