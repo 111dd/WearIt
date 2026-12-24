@@ -657,7 +657,7 @@
 
 // MARK: - Wardrobe Season Filter
 "wardrobe_current_season_filter" = "עכשיו: %@";
-"wardrobe_show_all_seasons" = "הצג הכול";
+"wardrobe_show_all_seasons" = "כל העונות";
 "wardrobe_manual_season_filter" = "עונה";
 "season_summer_short" = "קיץ";
 "season_winter_short" = "חורף";
@@ -700,12 +700,9 @@
 "planner_change_reason_better_match" = "משתלב טוב יותר עם שאר הלוק";
 "planner_change_reason_slot_format" = "אופציה חזקה יותר ל%@";
 "wardrobe_sort_last_worn" = "נלבש הכי פחות לאחרונה";
-"wardrobe_filter_temp_format" = "מתאים ל־%d°";
-"wardrobe_filter_unworn" = "מעולם לא נלבש";
-"wardrobe_filter_forgotten" = "נשכח (21+ ימים)";
 "wardrobe_filter_weather_chip" = "מזג אוויר היום";
-"wardrobe_filter_unworn_chip" = "לא נלבש";
-"wardrobe_filter_forgotten_chip" = "נשכח";
+"wardrobe_filter_unworn_chip" = "עוד לא נלבש";
+"wardrobe_filter_forgotten_chip" = "לא נלבש מזמן";
 "wardrobe_clear_filters" = "נקה מסננים";
 "profile_taste_casual" = "מעדיף קז׳ואל";
 "profile_taste_elegant" = "מעדיף אלגנטי";
@@ -1367,9 +1364,14 @@
 
 /* Consistent wardrobe photos and subject selection */
 "wardrobe_search_prompt" = "חיפוש שם, מותג או סוג פריט";
-"wardrobe_grid_density" = "גודל הכרטיסים";
-"wardrobe_grid_comfortable" = "מרווח";
-"wardrobe_grid_compact" = "קומפקטי";
+"wardrobe_options" = "תצוגה, מיון וסינון";
+"wardrobe_layout_title" = "תצוגה";
+"wardrobe_layout_shelves" = "על קולבים";
+"wardrobe_layout_large" = "רשת גדולה";
+"wardrobe_layout_small" = "רשת קטנה";
+"wardrobe_shelf_one_piece" = "שמלות ואוברולים";
+"wardrobe_shelf_a11y_format" = "%1$@, %2$d פריטים";
+"wardrobe_filter_unavailable_format" = "לא זמינים · %d";
 "wardrobe_all_categories" = "הכול";
 "wardrobe_search_empty_title" = "לא נמצאו פריטים מתאימים";
 "wardrobe_search_empty_message" = "אפשר לנסות שם אחר או לנקות את הסינון.";
@@ -1377,7 +1379,6 @@
 "photo_tool_find_photo" = "מציאת תמונה טובה יותר";
 "photo_tool_polish" = "טשטוש פנים ורקע";
 "photo_tool_item_actions" = "פעולות לפריט";
-"photo_tool_photo_count_format" = "%d תמונות";
 "photo_subject_instructions" = "יש להקיש או ללחוץ לחיצה ארוכה על הבגד. בתמונה של בגד על הגוף אפשר לבחור גם מחלקי הלבוש למטה.";
 "photo_subject_analyzing" = "מזהה אובייקטים…";
 "photo_subject_selection_ready" = "הבחירה שלך. התמונה המקורית תישמר.";

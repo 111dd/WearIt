@@ -8,7 +8,7 @@ struct WardrobeView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var searchText = ""
-    @AppStorage("wardrobe.gridColumns") private var gridColumnCount = 2
+    @AppStorage("wardrobe.layout") private var layout: WardrobeLayout = .shelves
 
     @Query(sort: \Garment.createdAt, order: .reverse) private var allGarments: [Garment]
     @Query private var wearEvents: [WearEvent]
@@ -39,18 +39,56 @@ struct WardrobeView: View {
         case current
         case all
     }
+
+    private enum WardrobeLayout: String, CaseIterable, Identifiable {
+        case shelves
+        case large
+        case small
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .shelves: return String(localized: "wardrobe_layout_shelves")
+            case .large: return String(localized: "wardrobe_layout_large")
+            case .small: return String(localized: "wardrobe_layout_small")
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .shelves: return "rectangle.grid.1x2"
+            case .large: return "square.grid.2x2"
+            case .small: return "square.grid.3x3"
+            }
+        }
+    }
+
+    private enum Route: Hashable {
+        case garment(Garment)
+        case photo(Garment, GarmentPhotoTool)
+        case shelf(WardrobeShelf)
+        case unavailable
+    }
+
+    @State private var path: [Route] = []
     
     // Filter States
-    @State private var selectedCategory: Category? = nil
+    /// Used by the grid. The shelves already separate the kinds.
+    @State private var selectedShelf: WardrobeShelf? = nil
     @State private var selectedSeasons: Set<SeasonSuitability> = []
     @State private var seasonScope: SeasonScope = .current
     @State private var showTempSuitable: Bool = false
     @State private var showUnwornOnly: Bool = false
     @State private var showForgottenOnly: Bool = false
-    @State private var showFilters: Bool = false
+    @State private var showUnavailableOnly: Bool = false
 
     @State private var selectedSort: WardrobeSort = .newest
     @State private var visibleGarments: [Garment] = []
+    @State private var shelfGroups: [WardrobeShelfGroup] = []
+    /// Resolved with the garments, so the screen never shows one layout with the other's items.
+    @State private var showsShelves = true
+    @State private var unavailableCount = 0
     
     @State private var showDeleteAlert = false
     @State private var pendingDelete: Garment?
@@ -82,8 +120,8 @@ struct WardrobeView: View {
             }
         }
         
-        if let category = selectedCategory {
-            result = result.filter { $0.category == category }
+        if !wantsShelves, let selectedShelf {
+            result = result.filter { WardrobeShelf(garment: $0) == selectedShelf }
         }
         
         if !selectedSeasons.isEmpty {
@@ -118,8 +156,17 @@ struct WardrobeView: View {
                 return garment.loveScore >= 40 || garment.isFavorite
             }
         }
+
+        if showUnavailableOnly {
+            result = result.filter(\.isCurrentlyUnavailable)
+        }
         
         return result
+    }
+
+    /// Search results are a flat list of matches, whatever the chosen layout.
+    private var wantsShelves: Bool {
+        layout == .shelves && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func rebuildVisibleGarments() {
@@ -150,6 +197,9 @@ struct WardrobeView: View {
             }
         }
         visibleGarments = result
+        shelfGroups = WardrobeShelf.groups(result)
+        showsShelves = wantsShelves
+        unavailableCount = allGarments.filter(\.isCurrentlyUnavailable).count
         microQuestion = resolveMicroQuestion()
     }
 
@@ -161,16 +211,17 @@ struct WardrobeView: View {
 
     private var activeFilterCount: Int {
         var count = 0
-        if selectedCategory != nil { count += 1 }
+        if !wantsShelves, selectedShelf != nil { count += 1 }
         if !selectedSeasons.isEmpty { count += selectedSeasons.count }
         if showTempSuitable { count += 1 }
         if showUnwornOnly { count += 1 }
         if showForgottenOnly { count += 1 }
+        if showUnavailableOnly { count += 1 }
         return count
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             wardrobeScrollContent
                 .scrollContentBackground(.hidden)
                 .refreshable {
@@ -184,29 +235,11 @@ struct WardrobeView: View {
                 .minimalCollapsingNavBar()
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        NavigationLink {
-                            UnavailableItemsView()
-                        } label: {
-                            Image(systemName: "exclamationmark.triangle")
-                        }
-                        gridDensityMenu
-                        sortMenu
-                        filterButton
+                        optionsMenu(choosesLayout: true)
+                        addButton
                     }
                 }
-                .alert(String(localized: "wardrobe_delete_confirm_title"), isPresented: $showDeleteAlert) {
-                    Button(String(localized: "action_cancel"), role: .cancel) { pendingDelete = nil }
-                    Button(String(localized: "action_delete"), role: .destructive) {
-                        if let g = pendingDelete {
-                            context.delete(g)
-                            try? context.save()
-                            pendingDelete = nil
-                            rebuildVisibleGarments()
-                        }
-                    }
-                } message: {
-                    Text(String(localized: "wardrobe_delete_confirm_message"))
-                }
+                .navigationDestination(for: Route.self) { destination(for: $0) }
                 .onAppear {
                     rebuildVisibleGarments()
                     refreshCurrentDate()
@@ -226,35 +259,57 @@ struct WardrobeView: View {
                     }
                 ))
         }
+        // On the stack, not on the first screen: a shelf's own page deletes items too.
+        .alert(String(localized: "wardrobe_delete_confirm_title"), isPresented: $showDeleteAlert) {
+            Button(String(localized: "action_cancel"), role: .cancel) { pendingDelete = nil }
+            Button(String(localized: "action_delete"), role: .destructive) {
+                if let g = pendingDelete {
+                    context.delete(g)
+                    try? context.save()
+                    pendingDelete = nil
+                    rebuildVisibleGarments()
+                }
+            }
+        } message: {
+            Text(String(localized: "wardrobe_delete_confirm_message"))
+        }
     }
 
+    @ViewBuilder
+    private func destination(for route: Route) -> some View {
+        switch route {
+        case .garment(let garment):
+            EditGarmentView(garment: garment)
+        case .photo(let garment, let tool):
+            EditGarmentView(garment: garment, initialPhotoTool: tool)
+        case .shelf(let shelf):
+            shelfPage(shelf)
+        case .unavailable:
+            UnavailableItemsView()
+        }
+    }
+
+    // Built in typed steps: as one array literal it is slow to type-check.
     private var wardrobeFilterSignature: String {
-        [
-            String(allGarments.count),
-            String(wearEvents.count),
-            searchText,
-            selectedCategory?.rawValue ?? "-",
-            selectedSeasons.map(\.rawValue).sorted().joined(separator: ","),
-            seasonScope == .current ? "current" : "all",
-            showTempSuitable ? "1" : "0",
-            showUnwornOnly ? "1" : "0",
-            showForgottenOnly ? "1" : "0",
-            selectedSort.rawValue,
-            weather.currentTempC.map { String(Int($0)) } ?? "-"
-        ].joined(separator: "|")
+        let toggles: [Bool] = [seasonScope == .current, showTempSuitable, showUnwornOnly,
+                               showForgottenOnly, showUnavailableOnly]
+        var parts: [String] = toggles.map { $0 ? "1" : "0" }
+        parts.append(String(allGarments.count))
+        parts.append(String(wearEvents.count))
+        parts.append(searchText)
+        parts.append(selectedShelf?.rawValue ?? "-")
+        parts.append(layout.rawValue)
+        parts.append(selectedSeasons.map(\.rawValue).sorted().joined(separator: ","))
+        parts.append(selectedSort.rawValue)
+        parts.append(weather.currentTempC.map { String(Int($0)) } ?? "-")
+        return parts.joined(separator: "|")
     }
 
     private var wardrobeScrollContent: some View {
         ScrollView {
             VStack(spacing: 0) {
-                categoryFilter
-                seasonScopeFilter
-                smartFilterChips
-
-                if showFilters {
-                    advancedFilters
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
+                if !showsShelves { shelfFilter }
+                filterChips
 
                 switch microQuestion {
                 case .sleeve(let garment):
@@ -293,82 +348,159 @@ struct WardrobeView: View {
                 }
 
                 if visibleGarments.isEmpty {
-                    Group {
-                        if allGarments.isEmpty {
-                            EmptyWardrobeState(
-                                title: String(localized: "wardrobe_empty_title"),
-                                message: String(localized: "wardrobe_empty_message")
-                            )
-                        } else {
-                            DSEmptyState(
-                                icon: "tshirt",
-                                title: String(localized: "wardrobe_search_empty_title"),
-                                message: String(localized: "wardrobe_search_empty_message")
-                            )
-                            Button(String(localized: "wardrobe_clear_filters")) {
-                                searchText = ""
-                                clearAllFilters()
-                                seasonScope = .all
-                            }.buttonStyle(.bordered)
-                        }
-                    }
-                    .padding(DS.Spacing.lg)
-                    .contentSurface()
-                    .padding(.horizontal, DS.Spacing.md)
-                    .padding(.top, DS.Spacing.lg)
-                    .padding(.bottom, 100)
+                    emptyState
+                } else if showsShelves {
+                    shelves
                 } else {
-                    LazyVGrid(
-                        columns: wardrobeColumns,
-                        spacing: DS.Grid.rowSpacing
-                    ) {
-                        ForEach(visibleGarments) { garment in
-                            ZStack(alignment: .topTrailing) {
-                                NavigationLink {
-                                    EditGarmentView(garment: garment)
-                                } label: {
-                                    wardrobeTile(garment)
-                                }
-                                .buttonStyle(.plain)
-                                Menu {
-                                    NavigationLink {
-                                        EditGarmentView(garment: garment, initialPhotoTool: .subject)
-                                    } label: {
-                                        Label(String(localized: "photo_tool_select_subject"), systemImage: "person.crop.rectangle")
-                                    }
-                                    NavigationLink {
-                                        EditGarmentView(garment: garment, initialPhotoTool: .findPhoto)
-                                    } label: {
-                                        Label(String(localized: "photo_tool_find_photo"), systemImage: "photo.badge.magnifyingglass")
-                                    }
-                                    NavigationLink {
-                                        EditGarmentView(garment: garment, initialPhotoTool: .polish)
-                                    } label: {
-                                        Label(String(localized: "photo_tool_polish"), systemImage: "face.dashed")
-                                    }
-                                    Divider()
-                                    wardrobeContextMenu(for: garment)
-                                } label: {
-                                    Image(systemName: "ellipsis")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                        .frame(width: 36, height: 36)
-                                        .background(.regularMaterial, in: Circle())
-                                        .frame(width: 44, height: 44)
-                                }
-                                .padding(DS.Spacing.xxs)
-                                .accessibilityLabel(String(localized: "photo_tool_item_actions"))
-                            }
-                            .frame(maxWidth: .infinity)
-                            .contextMenu { wardrobeContextMenu(for: garment) }
-                        }
-                    }
-                    .padding(.horizontal, DS.Spacing.md)
-                    .padding(.top, DS.Spacing.xs)
-                    .padding(.bottom, 100)
+                    garmentGrid(visibleGarments)
                 }
             }
         }
+    }
+
+    private var emptyState: some View {
+        Group {
+            if allGarments.isEmpty {
+                EmptyWardrobeState(
+                    title: String(localized: "wardrobe_empty_title"),
+                    message: String(localized: "wardrobe_empty_message")
+                )
+            } else {
+                DSEmptyState(
+                    icon: "tshirt",
+                    title: String(localized: "wardrobe_search_empty_title"),
+                    message: String(localized: "wardrobe_search_empty_message")
+                )
+                Button(String(localized: "wardrobe_clear_filters")) {
+                    searchText = ""
+                    clearAllFilters()
+                    seasonScope = .all
+                }.buttonStyle(.bordered)
+            }
+        }
+        .padding(DS.Spacing.lg)
+        .contentSurface()
+        .padding(.horizontal, DS.Spacing.md)
+        .padding(.top, DS.Spacing.lg)
+        .padding(.bottom, 100)
+    }
+
+    // MARK: - Shelves
+
+    private var shelves: some View {
+        LazyVStack(spacing: DS.Spacing.lg) {
+            ForEach(shelfGroups) { group in
+                WardrobeShelfRow(group: group, scale: horizontalSizeClass == .regular ? 1.35 : 1) {
+                    shelfHeader(group)
+                } item: { garment, slot in
+                    shelfItem(garment, slot: slot, hangs: group.shelf.hangs)
+                }
+            }
+        }
+        .padding(.top, DS.Spacing.xs)
+        .padding(.bottom, 100)
+    }
+
+    private func shelfHeader(_ group: WardrobeShelfGroup) -> some View {
+        NavigationLink(value: Route.shelf(group.shelf)) {
+            HStack(spacing: DS.Spacing.xs) {
+                Text(group.shelf.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Text(group.garments.count.formatted())
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, DS.Spacing.md)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(format: String(localized: "wardrobe_shelf_a11y_format"),
+                                   group.shelf.title, group.garments.count))
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func shelfItem(_ garment: Garment, slot: CGSize, hangs: Bool) -> some View {
+        NavigationLink(value: Route.garment(garment)) {
+            WardrobePhoto(source: .init(garment), isUnavailable: garment.isCurrentlyUnavailable)
+                .frame(width: slot.width, height: slot.height, alignment: hangs ? .top : .bottom)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { wardrobeContextMenu(for: garment) }
+        .accessibilityLabel(accessibilityLabel(for: garment))
+        .task(id: garment.imagePath) {
+            CloudKitImageSyncService.shared.ensureLocalMainImage(for: garment)
+        }
+    }
+
+    /// Everything on one shelf, with names.
+    private func shelfPage(_ shelf: WardrobeShelf) -> some View {
+        let garments = shelfGroups.first { $0.shelf == shelf }?.garments ?? []
+        return ScrollView {
+            VStack(spacing: 0) {
+                filterChips
+                if garments.isEmpty {
+                    emptyState
+                } else {
+                    garmentGrid(garments)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .withLocalAppBackdrop()
+        .navigationTitle(shelf.title)
+        .compactNavBar()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { optionsMenu(choosesLayout: false) }
+        }
+    }
+
+    // MARK: - Grid
+
+    private func garmentGrid(_ garments: [Garment]) -> some View {
+        LazyVGrid(columns: wardrobeColumns, spacing: DS.Spacing.md) {
+            ForEach(garments) { garment in
+                ZStack(alignment: .bottomTrailing) {
+                    NavigationLink(value: Route.garment(garment)) {
+                        wardrobeTile(garment)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(accessibilityLabel(for: garment))
+                    Menu {
+                        wardrobeContextMenu(for: garment)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(String(localized: "photo_tool_item_actions"))
+                }
+                .frame(maxWidth: .infinity)
+                .contextMenu { wardrobeContextMenu(for: garment) }
+                .task(id: garment.imagePath) {
+                    CloudKitImageSyncService.shared.ensureLocalMainImage(for: garment)
+                }
+            }
+        }
+        .padding(.horizontal, DS.Spacing.md)
+        .padding(.top, DS.Spacing.xs)
+        .padding(.bottom, 100)
+    }
+
+    private func accessibilityLabel(for garment: Garment) -> String {
+        var parts = [garment.displayTitle, wardrobeMetaLine(for: garment)]
+        if garment.isCurrentlyUnavailable {
+            parts.append(String(localized: "unavailable_segment_unavailable"))
+        }
+        return parts.joined(separator: ", ")
     }
 
     // MARK: - Micro questions
@@ -507,6 +639,12 @@ struct WardrobeView: View {
         }
         .disabled(true)
 
+        Divider()
+        photoToolButton(.subject, for: garment, title: "photo_tool_select_subject", icon: "person.crop.rectangle")
+        photoToolButton(.findPhoto, for: garment, title: "photo_tool_find_photo", icon: "photo.badge.magnifyingglass")
+        photoToolButton(.polish, for: garment, title: "photo_tool_polish", icon: "face.dashed")
+        Divider()
+
         Button(role: .destructive) {
             pendingDelete = garment
             showDeleteAlert = true
@@ -515,148 +653,184 @@ struct WardrobeView: View {
         }
     }
     
-    // MARK: - Filter Button
-    
-    private var filterButton: some View {
+    private func photoToolButton(_ tool: GarmentPhotoTool, for garment: Garment,
+                                 title: LocalizedStringKey, icon: String) -> some View {
+        Button {
+            path.append(.photo(garment, tool))
+        } label: {
+            Label(title, systemImage: icon)
+        }
+    }
+
+    // MARK: - Toolbar
+
+    private var addButton: some View {
         Button {
             DS.haptic(0.3)
-            withAnimation(DS.Animation.standard) {
-                showFilters.toggle()
-            }
+            WearItAppIntentRouter.shared.request(.addGarment)
         } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: showFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                
-                if activeFilterCount > 0 && !showFilters {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 8, height: 8)
-                        .offset(x: 2, y: -2)
-                }
-            }
+            Image(systemName: "plus")
         }
-    }
-    
-    // MARK: - Category Filter
-    
-    private var categoryFilter: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LiquidGlassGroup(spacing: DS.Spacing.xs) {
-                HStack(spacing: DS.Spacing.xs) {
-                    DSChip(String(localized: "wardrobe_all_categories"), isSelected: selectedCategory == nil) {
-                        selectedCategory = nil
-                    }
-                    ForEach(Category.allCases) { cat in
-                        DSChip(cat.title, isSelected: selectedCategory == cat) {
-                            selectedCategory = cat
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, DS.Spacing.md)
-            .padding(.vertical, DS.Spacing.sm)
-        }
-        .padding(.horizontal, DS.Spacing.md)
-        .padding(.top, DS.Spacing.sm)
+        .accessibilityLabel(String(localized: "tab_add"))
     }
 
-    private var seasonScopeFilter: some View {
-        LiquidGlassGroup(spacing: DS.Spacing.xs) {
-            HStack(spacing: DS.Spacing.xs) {
-                DSChip(
-                    String(format: NSLocalizedString("wardrobe_current_season_filter", comment: ""), currentSeason.shortTitle),
-                    icon: currentSeason.icon,
-                    isSelected: seasonScope == .current && selectedSeasons.isEmpty,
-                    color: currentSeason.color
-                ) {
-                    selectedSeasons.removeAll()
-                    seasonScope = .current
-                }
-
-                DSChip(
-                    String(localized: "wardrobe_show_all_seasons"),
-                    icon: "square.grid.2x2",
-                    isSelected: seasonScope == .all && selectedSeasons.isEmpty,
-                    color: .accentColor
-                ) {
-                    selectedSeasons.removeAll()
-                    seasonScope = .all
-                }
-
-                Spacer()
-            }
-        }
-        .padding(.horizontal, DS.Spacing.md)
-        .padding(.top, DS.Spacing.xs)
-    }
-    
-    // MARK: - Advanced Filters
-    
-    private var advancedFilters: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-            // Season filter
-            DSSectionHeader(String(localized: "wardrobe_manual_season_filter"))
-            
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: DS.Spacing.xs) {
-                    ForEach(SeasonSuitability.concrete, id: \.self) { season in
-                        DSChip(
-                            season.shortTitle,
-                            icon: season.icon,
-                            isSelected: selectedSeasons.contains(season),
-                            color: season.color
-                        ) {
-                            toggleSeason(season)
-                        }
+    /// Layout, order and the rarer filters. The common filters are the chips.
+    private func optionsMenu(choosesLayout: Bool) -> some View {
+        Menu {
+            if choosesLayout {
+                Picker(String(localized: "wardrobe_layout_title"), selection: $layout) {
+                    ForEach(WardrobeLayout.allCases) { option in
+                        Label(option.title, systemImage: option.icon).tag(option)
                     }
                 }
             }
-            
-            // Temperature toggle
-            if let temp = weather.currentTempC
-                ?? weather.forecasts.first.map({ DayTemperatureProfile(from: $0).effectiveTemp }) {
-                HStack {
-                    Toggle(isOn: $showTempSuitable) {
-                        Label(
-                            String(format: NSLocalizedString("wardrobe_filter_temp_format", comment: ""), Int(temp)),
-                            systemImage: "thermometer.medium"
-                        )
-                        .font(.subheadline)
-                    }
-                    .tint(.accentColor)
+
+            Picker(selection: $selectedSort) {
+                ForEach(WardrobeSort.allCases) { sort in
+                    Text(sort.title).tag(sort)
                 }
+            } label: {
+                Label(String(localized: "wardrobe_sort_title"), systemImage: "arrow.up.arrow.down")
+            }
+            .pickerStyle(.menu)
+
+            Menu {
+                ForEach(SeasonSuitability.concrete, id: \.self) { season in
+                    Toggle(isOn: seasonBinding(season)) {
+                        Label(season.shortTitle, systemImage: season.icon)
+                    }
+                }
+            } label: {
+                Label(String(localized: "wardrobe_manual_season_filter"), systemImage: "leaf")
+            }
+            .menuActionDismissBehavior(.disabled)
+
+            Button {
+                path.append(.unavailable)
+            } label: {
+                Label(String(localized: "unavailable_title"), systemImage: "moon.zzz")
             }
 
-            Toggle(isOn: $showUnwornOnly) {
-                Label(String(localized: "wardrobe_filter_unworn"), systemImage: "sparkles")
-                    .font(.subheadline)
-            }
-            .tint(.accentColor)
-
-            Toggle(isOn: $showForgottenOnly) {
-                Label(String(localized: "wardrobe_filter_forgotten"), systemImage: "clock.arrow.circlepath")
-                    .font(.subheadline)
-            }
-            .tint(.accentColor)
-            
-            // Clear button
             if activeFilterCount > 0 {
                 Button {
-                    DS.haptic(0.3)
                     clearAllFilters()
                 } label: {
                     Label(String(localized: "wardrobe_clear_filters"), systemImage: "xmark.circle")
-                        .font(.caption.weight(.semibold))
                 }
-                .dsSecondaryButton()
+            }
+        } label: {
+            Image(systemName: activeFilterCount > 0
+                  ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+        }
+        .accessibilityLabel(String(localized: "wardrobe_options"))
+    }
+
+    private func seasonBinding(_ season: SeasonSuitability) -> Binding<Bool> {
+        Binding(
+            get: { selectedSeasons.contains(season) },
+            set: { _ in toggleSeason(season) }
+        )
+    }
+
+    // MARK: - Filters
+
+    /// Kinds of clothing, for the grid and for search results.
+    private var shelfFilter: some View {
+        chipRow {
+            DSChip(String(localized: "wardrobe_all_categories"), isSelected: selectedShelf == nil) {
+                selectedShelf = nil
+            }
+            ForEach(WardrobeShelf.allCases) { shelf in
+                DSChip(shelf.title, isSelected: selectedShelf == shelf) {
+                    selectedShelf = shelf
+                }
             }
         }
-        .padding(DS.Spacing.md)
-        .contentSurface()
-        .padding(.horizontal, DS.Spacing.md)
-        .padding(.bottom, DS.Spacing.sm)
     }
-    
+
+    private var filterChips: some View {
+        chipRow {
+            DSChip(
+                String(format: String(localized: "wardrobe_current_season_filter"), currentSeason.shortTitle),
+                icon: currentSeason.icon,
+                isSelected: seasonScope == .current && selectedSeasons.isEmpty,
+                color: currentSeason.color
+            ) {
+                selectedSeasons.removeAll()
+                seasonScope = .current
+            }
+
+            DSChip(
+                String(localized: "wardrobe_show_all_seasons"),
+                isSelected: seasonScope == .all && selectedSeasons.isEmpty
+            ) {
+                selectedSeasons.removeAll()
+                seasonScope = .all
+            }
+
+            if let label = SeasonSuitability.label(for: selectedSeasons) {
+                DSChip(label, icon: "xmark", isSelected: true) {
+                    selectedSeasons.removeAll()
+                }
+            }
+
+            DSChip(
+                String(localized: "wardrobe_filter_forgotten_chip"),
+                icon: "clock.arrow.circlepath",
+                isSelected: showForgottenOnly
+            ) {
+                showForgottenOnly.toggle()
+                if showForgottenOnly {
+                    showUnwornOnly = false
+                    showUnavailableOnly = false
+                }
+            }
+
+            DSChip(
+                String(localized: "wardrobe_filter_unworn_chip"),
+                icon: "sparkles",
+                isSelected: showUnwornOnly
+            ) {
+                showUnwornOnly.toggle()
+                if showUnwornOnly { showForgottenOnly = false }
+            }
+
+            DSChip(
+                String(localized: "wardrobe_filter_weather_chip"),
+                icon: "thermometer.medium",
+                isSelected: showTempSuitable
+            ) {
+                showTempSuitable.toggle()
+            }
+
+            if unavailableCount > 0 || showUnavailableOnly {
+                DSChip(
+                    String(format: String(localized: "wardrobe_filter_unavailable_format"), unavailableCount),
+                    icon: "moon.zzz",
+                    isSelected: showUnavailableOnly
+                ) {
+                    showUnavailableOnly.toggle()
+                    if showUnavailableOnly {
+                        // The count covers every season, and forgotten items are available by definition.
+                        selectedSeasons.removeAll()
+                        seasonScope = .all
+                        showForgottenOnly = false
+                    }
+                }
+            }
+        }
+    }
+
+    private func chipRow<Chips: View>(@ViewBuilder _ chips: () -> Chips) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LiquidGlassGroup(spacing: DS.Spacing.xs) {
+                HStack(spacing: DS.Spacing.xs) { chips() }
+            }
+            .padding(.horizontal, DS.Spacing.md)
+            .padding(.vertical, DS.Spacing.xs)
+        }
+    }
+
     // MARK: - Actions
     
     private func toggleSeason(_ season: SeasonSuitability) {
@@ -672,49 +846,14 @@ struct WardrobeView: View {
     
     private func clearAllFilters() {
         withAnimation(DS.Animation.standard) {
-            selectedCategory = nil
+            selectedShelf = nil
             selectedSeasons.removeAll()
             seasonScope = .current
             showTempSuitable = false
             showUnwornOnly = false
             showForgottenOnly = false
+            showUnavailableOnly = false
         }
-    }
-
-    private var smartFilterChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: DS.Spacing.xs) {
-                DSChip(
-                    String(localized: "wardrobe_filter_weather_chip"),
-                    icon: "thermometer.medium",
-                    isSelected: showTempSuitable
-                ) {
-                    showTempSuitable.toggle()
-                    scheduleRebuildVisibleGarments()
-                }
-                DSChip(
-                    String(localized: "wardrobe_filter_unworn_chip"),
-                    icon: "sparkles",
-                    isSelected: showUnwornOnly
-                ) {
-                    showUnwornOnly.toggle()
-                    if showUnwornOnly { showForgottenOnly = false }
-                    scheduleRebuildVisibleGarments()
-                }
-                DSChip(
-                    String(localized: "wardrobe_filter_forgotten_chip"),
-                    icon: "clock.arrow.circlepath",
-                    isSelected: showForgottenOnly
-                ) {
-                    showForgottenOnly.toggle()
-                    if showForgottenOnly { showUnwornOnly = false }
-                    scheduleRebuildVisibleGarments()
-                }
-            }
-            .padding(.horizontal, DS.Spacing.md)
-        }
-        .padding(.top, DS.Spacing.xs)
-        .padding(.bottom, DS.Spacing.xxs)
     }
 
     private var currentSeason: SeasonSuitability {
@@ -737,36 +876,12 @@ struct WardrobeView: View {
     private var wardrobeColumns: [GridItem] {
         if dynamicTypeSize.isAccessibilitySize { return [GridItem(.flexible())] }
         if horizontalSizeClass == .regular {
-            return [GridItem(.adaptive(minimum: gridColumnCount == 3 ? 140 : 180,
-                                       maximum: gridColumnCount == 3 ? 200 : 260),
+            return [GridItem(.adaptive(minimum: layout == .small ? 140 : 180,
+                                       maximum: layout == .small ? 200 : 260),
                              spacing: DS.Grid.columnSpacing, alignment: .top)]
         }
         return Array(repeating: GridItem(.flexible(minimum: 0), spacing: DS.Grid.columnSpacing, alignment: .top),
-                     count: gridColumnCount == 3 ? 3 : 2)
-    }
-
-    private var gridDensityMenu: some View {
-        Menu {
-            Picker(String(localized: "wardrobe_grid_density"), selection: $gridColumnCount) {
-                Text(String(localized: "wardrobe_grid_comfortable")).tag(2)
-                Text(String(localized: "wardrobe_grid_compact")).tag(3)
-            }
-        } label: {
-            Image(systemName: gridColumnCount == 3 ? "square.grid.3x3" : "square.grid.2x2")
-        }
-        .accessibilityLabel(String(localized: "wardrobe_grid_density"))
-    }
-
-    private var sortMenu: some View {
-        Menu {
-            Picker(String(localized: "wardrobe_sort_title"), selection: $selectedSort) {
-                ForEach(WardrobeSort.allCases) { sort in
-                    Text(sort.title).tag(sort)
-                }
-            }
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-        }
+                     count: layout == .small ? 3 : 2)
     }
 
     private func normalizedBrand(_ brand: String?) -> String {
@@ -868,15 +983,10 @@ struct WardrobeView: View {
 
     private func wardrobeTile(_ garment: Garment) -> some View {
         let model = WardrobeTileModel(
-            id: garment.id,
-            displayTitle: garment.displayTitle,
+            photo: WardrobePhotoLoader.Source(garment),
+            title: garment.displayTitle,
             metaLine: wardrobeMetaLine(for: garment),
-            categoryIcon: garment.category.icon,
-            thumbnailPath: garment.thumbnailPath,
-            imagePath: garment.imagePath,
-            legacyData: garment.imageData,
-            photoCount: garment.galleryPhotoPaths.count,
-            colors: Array(garment.safeColorTags.prefix(3))
+            isUnavailable: garment.isCurrentlyUnavailable
         )
         return WardrobeTileView(model: model)
             .equatable()
@@ -908,20 +1018,14 @@ private enum WardrobeMicroQuestion {
 }
 
 private struct WardrobeTileModel: Equatable {
-    let id: UUID
-    let displayTitle: String
+    let photo: WardrobePhotoLoader.Source
+    let title: String
     let metaLine: String
-    let categoryIcon: String
-    let thumbnailPath: String?
-    let imagePath: String?
-    let legacyData: Data?
-    let photoCount: Int
-    let colors: [ColorTag]
+    let isUnavailable: Bool
 }
 
 private struct WardrobeTileView: View, Equatable {
     let model: WardrobeTileModel
-    @State private var image: UIImage?
 
     static func == (lhs: WardrobeTileView, rhs: WardrobeTileView) -> Bool {
         lhs.model == rhs.model
@@ -929,22 +1033,11 @@ private struct WardrobeTileView: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-            GarmentPhotoCanvas(image: image, placeholder: model.categoryIcon)
+            Color.clear
                 .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.tile, style: .continuous))
-                .overlay(alignment: .bottomLeading) {
-                    if model.photoCount > 1 {
-                        Label(model.photoCount.formatted(), systemImage: "square.on.square")
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                            .background(.regularMaterial, in: Capsule())
-                            .padding(6)
-                            .accessibilityLabel(String(format: String(localized: "photo_tool_photo_count_format"), model.photoCount))
-                    }
-                }
+                .overlay { WardrobePhoto(source: model.photo, isUnavailable: model.isUnavailable) }
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                Text(model.displayTitle)
+                Text(model.title)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2, reservesSpace: true)
@@ -952,31 +1045,11 @@ private struct WardrobeTileView: View, Equatable {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                HStack(spacing: 4) {
-                    ForEach(model.colors) { color in
-                        Circle().fill(color.color)
-                            .frame(width: 8, height: 8)
-                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5))
-                            .accessibilityLabel(color.title)
-                    }
-                }.frame(height: 8)
             }
-            .padding(.horizontal, DS.Spacing.xs)
-            .padding(.bottom, DS.Spacing.sm)
+            // Room for the actions button in the corner.
+            .padding(.trailing, 36)
         }
-        .contentSurface(cornerRadius: DS.Radius.tile)
-        .contentShape(RoundedRectangle(cornerRadius: DS.Radius.tile))
-        .task(id: "\(model.id.uuidString)|\(model.thumbnailPath ?? "")|\(model.imagePath ?? "")") {
-            image = nil
-            let path = model.imagePath
-            let thumb = model.thumbnailPath
-            let legacy = model.legacyData
-            let loaded = await Task.detached(priority: .utility) {
-                ImageStore.loadGarmentPreview(imagePath: path, thumbnailPath: thumb, legacyData: legacy, maxPixelSize: 600)
-            }.value
-            guard !Task.isCancelled else { return }
-            image = loaded
-        }
+        .contentShape(Rectangle())
     }
 }
 

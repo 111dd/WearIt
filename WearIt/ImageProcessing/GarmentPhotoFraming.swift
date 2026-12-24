@@ -43,6 +43,11 @@ enum GarmentPhotoFraming {
         return UIImage(cgImage: cropped, scale: image.scale, orientation: .up)
     }
 
+    /// Whether the background around the garment is really transparent.
+    static func isCutout(_ image: UIImage) -> Bool {
+        alphaBounds(image)?.hasTransparency == true
+    }
+
     private static func alphaBounds(_ image: UIImage) -> (bounds: CGRect, hasTransparency: Bool)? {
         guard let cg = image.cgImage else { return nil }
         let side = 96
