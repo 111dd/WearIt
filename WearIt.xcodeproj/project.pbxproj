@@ -600,7 +600,6 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = WearIt/Info.plist;
-				INFOPLIST_KEY_BarcodeLookupAPIKey = 9royl4og4st2ix1wjq2vsuxb8ltgl4;
 				INFOPLIST_KEY_CADisableMinimumFrameDurationOnPhone = YES;
 				INFOPLIST_KEY_CFBundleDevelopmentRegion = en;
 				INFOPLIST_KEY_CFBundleDisplayName = WearIt;
@@ -654,7 +653,6 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = WearIt/Info.plist;
-				INFOPLIST_KEY_BarcodeLookupAPIKey = 9royl4og4st2ix1wjq2vsuxb8ltgl4;
 				INFOPLIST_KEY_CADisableMinimumFrameDurationOnPhone = YES;
 				INFOPLIST_KEY_CFBundleDevelopmentRegion = en;
 				INFOPLIST_KEY_CFBundleDisplayName = WearIt;

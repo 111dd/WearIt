@@ -37,7 +37,12 @@ final class Garment {
     var occasionTags: [OccasionTag]?
     
     // MARK: - Season & Temperature
+    /// Legacy single label. Still written (older app versions, type defaults, AI);
+    /// read seasons through `seasons`.
     var seasonSuitability: SeasonSuitability?
+    /// Explicit multi-season choice (`SeasonSuitability` raw values). nil = derive from
+    /// the legacy label. Optional and additive for CloudKit.
+    var seasonsRaw: [String]?
     var minTempC: Double?
     var maxTempC: Double?
 
@@ -257,6 +262,28 @@ final class Garment {
         }
     }
     
+    /// Seasons this garment suits (subset of `SeasonSuitability.concrete`); empty = unknown.
+    /// An explicit choice wins. Otherwise the legacy label is used as-is when the user set
+    /// it, and widened by warmth when defaults/AI filled it, so nothing needs re-tagging.
+    @Transient
+    var seasons: Set<SeasonSuitability> {
+        get {
+            if let raw = seasonsRaw {
+                return Set(raw.compactMap(SeasonSuitability.init(rawValue:)).flatMap(\.expanded))
+            }
+            guard let label = seasonSuitability else { return [] }
+            if (aiEnrichedFieldsRaw ?? []).contains(ItemTypeDefaults.FieldKey.season) {
+                return SeasonSuitability.automatic(label: label, warmth: warmth, itemType: itemType)
+            }
+            return label.expanded
+        }
+        set {
+            let real = SeasonSuitability.concrete.filter(newValue.contains)
+            seasonsRaw = real.isEmpty ? nil : real.map(\.rawValue)
+            seasonSuitability = SeasonSuitability.legacyLabel(for: Set(real))
+        }
+    }
+
     /// Check if this garment needs migration
     @Transient
     var needsMigration: Bool {

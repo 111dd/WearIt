@@ -21,6 +21,8 @@ final class WeatherCenter: ObservableObject {
     // MARK: - 3-Day Forecast
     @Published private(set) var forecasts: [DayForecast] = []
     @Published private(set) var isForecastLoading: Bool = false
+    /// The last refresh got no real forecast, so days without one say so.
+    @Published private(set) var isForecastUnavailable: Bool = false
     @Published private(set) var forecastLastUpdated: Date?
     @Published private(set) var locationName: String?
     /// Last device fix. Nil until a forecast refresh resolves location.
@@ -61,6 +63,7 @@ final class WeatherCenter: ObservableObject {
         debugLog("Weather refresh start", source: source)
         await forecastService.refresh(force: force)
         updateIfChanged(&forecasts, forecastService.forecasts)
+        updateIfChanged(&isForecastUnavailable, forecastService.isUnavailable)
         updateIfChanged(&forecastLastUpdated, forecastService.lastUpdated)
         updateIfChanged(&locationName, forecastService.locationName)
         updateIfChanged(&homeCoordinate, forecastService.homeCoordinate)
@@ -105,7 +108,8 @@ final class WeatherCenter: ObservableObject {
             return false
         }
         if let lastAttempt = lastRefreshAttempt,
-           now.timeIntervalSince(lastAttempt) < minRefreshInterval {
+           now.timeIntervalSince(lastAttempt)
+            < (isForecastUnavailable ? ForecastService.failureRetryInterval : minRefreshInterval) {
             return false
         }
         return true

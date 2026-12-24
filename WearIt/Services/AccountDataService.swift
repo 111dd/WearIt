@@ -28,6 +28,7 @@ enum AccountDataService {
         }
         ShopRankingCoordinator.shared.reset()
         ShopFeedbackStore.shared.reset()
+        ShopImpressionLog.shared.reset()
         let garmentIDs = ((try? context.fetch(FetchDescriptor<Garment>())) ?? []).map(\.id)
 
         deleteAll(Garment.self, in: context)

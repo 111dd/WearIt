@@ -234,9 +234,9 @@ struct PlannerDayState: Identifiable, Equatable {
         self.date = Calendar.current.startOfDay(for: Calendar.current.date(byAdding: .day, value: dayIndex, to: Date()) ?? Date())
     }
     
-    /// Effective temperature (override or forecast)
+    /// Effective temperature (override, forecast, or a seasonal assumption without one)
     var effectiveTemperature: Double {
-        overrides.temperatureC ?? forecast?.temperatureC ?? 20
+        overrides.temperatureC ?? forecast?.temperatureC ?? SeasonalTemperature.typicalC(on: date)
     }
     
     /// Effective rain status (override or forecast)

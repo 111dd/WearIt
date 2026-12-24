@@ -86,7 +86,7 @@ final class EventLocationForecastService {
 }
 
 /// One place, up to three days, hourly. Used only when WeatherKit fails.
-private enum OpenMeteoPlaceForecast {
+enum OpenMeteoPlaceForecast {
     static func fetch(for location: CLLocation, days: Int = 3) async -> [DayForecast] {
         guard let url = url(for: location, days: days) else { return [] }
         guard let (data, _) = try? await URLSession.shared.data(from: url),

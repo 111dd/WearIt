@@ -174,6 +174,7 @@ actor ShopRankingWorker {
         let styles: [StyleTag]?
         let fit: FitTag?
         let season: SeasonSuitability?
+        let seasons: [String]?
         let minimum: Double?
         let maximum: Double?
         let warmth: Int
@@ -199,7 +200,7 @@ actor ShopRankingWorker {
         @MainActor init(_ garment: Garment) {
             id = garment.id; category = garment.category; itemType = garment.itemType; brand = garment.brand
             colors = garment.safeColorTags; materials = garment.materialTags; pattern = garment.patternTag
-            styles = garment.styleTags; fit = garment.fitTag; season = garment.seasonSuitability
+            styles = garment.styleTags; fit = garment.fitTag; season = garment.seasonSuitability; seasons = garment.seasonsRaw
             minimum = garment.minTempC; maximum = garment.maxTempC; warmth = garment.warmth
             warmthOverride = garment.thermalWarmthOverride; breathabilityOverride = garment.thermalBreathabilityOverride
             sleeve = garment.sleeveLengthRaw; formality = garment.formality; love = garment.loveScore
@@ -212,7 +213,7 @@ actor ShopRankingWorker {
         func makeGarment() -> Garment {
             let garment = Garment(category: category, itemType: itemType, brand: brand, colorTags: colors,
                 materialTags: materials, patternTag: pattern, fitTag: fit)
-            garment.id = id; garment.styleTags = styles; garment.seasonSuitability = season
+            garment.id = id; garment.styleTags = styles; garment.seasonSuitability = season; garment.seasonsRaw = seasons
             garment.minTempC = minimum; garment.maxTempC = maximum; garment.warmth = warmth
             garment.thermalWarmthOverride = warmthOverride; garment.thermalBreathabilityOverride = breathabilityOverride
             garment.sleeveLengthRaw = sleeve; garment.formality = formality; garment.loveScore = love

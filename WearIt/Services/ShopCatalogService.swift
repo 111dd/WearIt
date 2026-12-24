@@ -297,14 +297,27 @@ final class ShopCatalogService: ObservableObject {
             for shard in index.shards {
                 let data = try await shardData(shard, download: download)
                 let items = try JSONDecoder().decode(ShopCatalogShardFile.self, from: data).items
-                for item in items where seen.insert(item.id).inserted {
-                    if let product = map(item, storeName: storeNames[item.store] ?? item.store) {
-                        products.append(product)
-                    }
-                }
+                products += await mapConcurrently(items.filter { seen.insert($0.id).inserted }, storeNames: storeNames)
             }
             return MappedCatalog(products: products, generatedAt: catalogDate(index.generatedAt))
         }.value
+    }
+
+    /// Mapping is the slow part of loading the catalog, so it runs on several cores while the
+    /// user waits on the shopping screen. The result keeps the items' order.
+    nonisolated private static func mapConcurrently(_ items: [ShopCatalogItem], storeNames: [String: String]) async -> [ShopProduct] {
+        let chunkSize = 400
+        let ranges = stride(from: 0, to: items.count, by: chunkSize).map { $0..<min($0 + chunkSize, items.count) }
+        return await withTaskGroup(of: (Int, [ShopProduct]).self, returning: [ShopProduct].self) { group in
+            for (offset, range) in ranges.enumerated() {
+                group.addTask(priority: .userInitiated) {
+                    (offset, items[range].compactMap { ShopCatalogService.map($0, storeName: storeNames[$0.store] ?? $0.store) })
+                }
+            }
+            var parts = [[ShopProduct]](repeating: [], count: ranges.count)
+            for await (offset, products) in group { parts[offset] = products }
+            return parts.flatMap { $0 }
+        }
     }
 
     /// The hash is part of the cached name, so a file on disk always matches its index entry.
@@ -379,10 +392,7 @@ final class ShopCatalogService: ObservableObject {
             }
             let storeNames = Dictionary(catalog.stores.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
             var seen = Set<String>()
-            let products = catalog.items.compactMap { item -> ShopProduct? in
-                guard seen.insert(item.id).inserted else { return nil }
-                return ShopCatalogService.map(item, storeName: storeNames[item.store] ?? item.store)
-            }
+            let products = await mapConcurrently(catalog.items.filter { seen.insert($0.id).inserted }, storeNames: storeNames)
             return MappedCatalog(products: products, generatedAt: catalogDate(catalog.generatedAt))
         }.value
     }
@@ -458,14 +468,8 @@ final class ShopCatalogService: ObservableObject {
             let value = (raw.removingPercentEncoding ?? raw)
                 .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
                 .replacingOccurrences(of: "’", with: "'")
-            let patterns: [(ShopAudience, String)] = [
-                (.men, #"\b(men(?:'s|s)?|man|male|menswear|homme)\b|(?:^|[^\p{L}])(?:גברים|לגברים|לגבר|גבר)(?:$|[^\p{L}])"#),
-                (.women, #"\b(women(?:'s|s)?|woman|female|ladies|womenswear|femme)\b|(?:^|[^\p{L}])(?:נשים|לנשים|אישה|לאישה)(?:$|[^\p{L}])"#),
-                (.unisex, #"\b(unisex|gender[ -]?neutral|genderless)\b|(?:^|[^\p{L}])יוניסקס(?:$|[^\p{L}])"#),
-                (.children, childrenPattern)
-            ]
-            return Set(patterns.compactMap { audience, pattern in
-                value.range(of: pattern, options: .regularExpression) == nil ? nil : audience
+            return Set(audiencePatterns.compactMap { audience, pattern in
+                pattern.matches(value) ? audience : nil
             })
         }
 
@@ -490,14 +494,41 @@ final class ShopCatalogService: ObservableObject {
         return audience
     }
 
+    /// A regular expression compiled once. `range(of:options: .regularExpression)` builds it again
+    /// on every call, and these checks run several times for each of thousands of catalog products.
+    private struct CompiledPattern: @unchecked Sendable {
+        let source: String
+        let expression: NSRegularExpression?
+
+        init(_ source: String) {
+            self.source = source
+            expression = try? NSRegularExpression(pattern: source)
+        }
+
+        func matches(_ text: String) -> Bool {
+            guard let expression else { return text.range(of: source, options: .regularExpression) != nil }
+            return expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+        }
+    }
+
     /// Hebrew needs explicit word edges: "אבנים" (stones) and "לבנות" (white) contain "בנים"/"בנות".
     /// scripts/catalog/build_catalog.py uses the same rule (KIDS_PATTERN, unusable_reason).
-    nonisolated private static let childrenPattern =
-        #"\b(kids?|children|boys?|girls?|bab(y|ies)|junior|toddler|youth)\b|(?<![א-ת])(?:ל?ילדים|ל?ילדות|ל?תינוק(?:ות)?|ל?נוער|בנים|בנות)(?![א-ת])"#
+    nonisolated private static let childrenPattern = CompiledPattern(
+        #"\b(kids?|children|boys?|girls?|bab(y|ies)|junior|toddler|youth)\b|(?<![א-ת])(?:ל?ילדים|ל?ילדות|ל?תינוק(?:ות)?|ל?נוער|בנים|בנות)(?![א-ת])"#)
+
+    nonisolated private static let audiencePatterns: [(ShopAudience, CompiledPattern)] = [
+        (.men, CompiledPattern(#"\b(men(?:'s|s)?|man|male|menswear|homme)\b|(?:^|[^\p{L}])(?:גברים|לגברים|לגבר|גבר)(?:$|[^\p{L}])"#)),
+        (.women, CompiledPattern(#"\b(women(?:'s|s)?|woman|female|ladies|womenswear|femme)\b|(?:^|[^\p{L}])(?:נשים|לנשים|אישה|לאישה)(?:$|[^\p{L}])"#)),
+        (.unisex, CompiledPattern(#"\b(unisex|gender[ -]?neutral|genderless)\b|(?:^|[^\p{L}])יוניסקס(?:$|[^\p{L}])"#)),
+        (.children, childrenPattern)
+    ]
+
+    nonisolated private static let nonWearablePattern = CompiledPattern(
+        #"\b(gift card|perfume|fragrance|cosmetics?|makeup|shampoo|conditioner|candle|phone case|airpods case|water bottle|bedding|towel|shoe cleaner|shoe care)\b|בושם|בשמים|קוסמטיקה|איפור|שמפו|מרכך שיער|מצעים|מגבת|מגבות|בקבוק שתיה|כיסוי לטלפון|גיפט קארד"#)
 
     nonisolated private static func isChildrensItem(_ item: ShopCatalogItem, title: String) -> Bool {
         func mentionsChildren(_ raw: String?) -> Bool {
-            raw?.lowercased().range(of: childrenPattern, options: .regularExpression) != nil
+            raw.map { childrenPattern.matches($0.lowercased()) } ?? false
         }
         if mentionsChildren(item.gender) || mentionsChildren(title)
             || mentionsChildren(URL(string: item.url)?.path.removingPercentEncoding) { return true }
@@ -508,9 +539,6 @@ final class ShopCatalogService: ObservableObject {
     }
 
     nonisolated private static func isNonWearable(_ title: String) -> Bool {
-        title.lowercased().range(
-            of: #"\b(gift card|perfume|fragrance|cosmetics?|makeup|shampoo|conditioner|candle|phone case|airpods case|water bottle|bedding|towel|shoe cleaner|shoe care)\b|בושם|בשמים|קוסמטיקה|איפור|שמפו|מרכך שיער|מצעים|מגבת|מגבות|בקבוק שתיה|כיסוי לטלפון|גיפט קארד"#,
-            options: .regularExpression
-        ) != nil
+        nonWearablePattern.matches(title.lowercased())
     }
 }

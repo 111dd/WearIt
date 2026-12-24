@@ -724,15 +724,15 @@ struct EditGarmentView: View {
     private var seasonCard: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             DSSectionHeader(String(localized: "garment_season"), icon: "leaf")
-            SeasonSelector(selectedSeason: Binding(
-                get: { garment.seasonSuitability },
+            SeasonSelector(selectedSeasons: Binding(
+                get: { garment.seasons },
                 set: {
-                    garment.seasonSuitability = $0
+                    garment.seasons = $0
                     garment.markUserEdited(ItemTypeDefaults.FieldKey.season)
                     hasUnsavedChanges = true
                 }
             ))
-            if garment.seasonSuitability != nil {
+            if !garment.seasons.isEmpty {
                 DisclosureGroup(String(localized: "garment_temperature_range")) {
                     TemperatureRangeSlider(
                         minTemp: Binding(
@@ -743,7 +743,7 @@ struct EditGarmentView: View {
                             get: { garment.maxTempC },
                             set: { garment.maxTempC = $0; hasUnsavedChanges = true }
                         ),
-                        defaultRange: garment.seasonSuitability?.defaultTempRange ?? (10, 25)
+                        defaultRange: SeasonSuitability.tempRange(for: garment.seasons) ?? (10, 25)
                     )
                 }
                 .font(.subheadline)

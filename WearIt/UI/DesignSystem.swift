@@ -559,7 +559,7 @@ struct DSGarmentTile: View {
 
     private func garmentMetaLine(for garment: Garment) -> String {
         var parts: [String] = []
-        if let season = garment.seasonSuitability?.title { parts.append(season) }
+        if let season = SeasonSuitability.label(for: garment.seasons) { parts.append(season) }
         if let fit = garment.fitTag?.title { parts.append(fit) }
         if let size = garment.sizeOption?.title { parts.append(size) }
         return parts.isEmpty ? String(localized: "garment_meta_default") : parts.joined(separator: " · ")

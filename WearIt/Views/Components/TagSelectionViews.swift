@@ -112,34 +112,41 @@ struct ItemTypeSelector: View {
 // MARK: - Season Selector
 
 struct SeasonSelector: View {
-    @Binding var selectedSeason: SeasonSuitability?
-    
+    /// Any combination of summer / spring-fall / winter; all three = all year.
+    @Binding var selectedSeasons: Set<SeasonSuitability>
+
     var body: some View {
         HStack(spacing: 8) {
-            ForEach(SeasonSuitability.allCases) { season in
+            ForEach(SeasonSuitability.concrete) { season in
+                let isSelected = selectedSeasons.contains(season)
                 Button {
-                    selectedSeason = season
+                    if isSelected {
+                        selectedSeasons.remove(season)
+                    } else {
+                        selectedSeasons.insert(season)
+                    }
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: season.icon)
                             .font(.title3)
-                        Text(season.title)
+                        Text(season.shortTitle)
                             .font(.caption2.bold())
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
                     .background(
-                        selectedSeason == season ? DS.Surface.inverted : DS.Surface.card,
+                        isSelected ? DS.Surface.inverted : DS.Surface.card,
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                     )
-                    .foregroundStyle(selectedSeason == season ? DS.Text.inverted : DS.Text.primary)
+                    .foregroundStyle(isSelected ? DS.Text.inverted : DS.Text.primary)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
-                            .strokeBorder(selectedSeason == season ? DS.Accent.primary : DS.Border.subtle, lineWidth: selectedSeason == season ? 2 : 1)
+                            .strokeBorder(isSelected ? DS.Accent.primary : DS.Border.subtle, lineWidth: isSelected ? 2 : 1)
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
     }
@@ -368,9 +375,9 @@ struct TemperatureRangeSlider: View {
 
 #Preview("Season Selector") {
     struct Preview: View {
-        @State var season: SeasonSuitability? = .allSeason
+        @State var seasons: Set<SeasonSuitability> = [.summer, .transitional]
         var body: some View {
-            SeasonSelector(selectedSeason: $season)
+            SeasonSelector(selectedSeasons: $seasons)
                 .padding()
         }
     }

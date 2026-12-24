@@ -3,6 +3,34 @@
 Newest first. Written by agents, for agents. Keep each entry short.
 
 
+
+
+
+## 2026-12-24 — No invented weather, and Open-Meteo hours parse
+- **Did:** `ForecastService` falls back to Open-Meteo (`OpenMeteoProvider`), then `isUnavailable`; `WeatherCenter.isForecastUnavailable` drives a line on the day card; `SeasonalTemperature` replaces the fixed 20° planning default; `WeatherService.hourlyDates`; key removed from `project.pbxproj`.
+- **Why:** a WeatherKit or location failure showed random temperatures and rain as if real. `ISO8601DateFormatter` rejects Open-Meteo's local "yyyy-MM-ddTHH:mm" times, so every hour was dropped and only the current weather was used.
+- **Watch:** `forecasts` can now be empty, and `updateForecasts([])` leaves the board as it is. The unavailable flag is part of `DayCardSignature.forecastKey`; without it the memoized card would not show the line. The saved location is used after a timeout, never after a refused permission. Looks planned on the seasonal assumption are not replanned when a forecast arrives (fill-missing only, as before).
+
+## 2026-11-14 — Garment seasons are a set, not one label
+- **Did:** `Garment.seasonsRaw` + computed `Garment.seasons`; `SeasonSuitability.concrete` / `expanded` / `automatic(label:warmth:)` / `legacyLabel(for:)` / `tempRange(for:)` / `label(for:)`; multi-select `SeasonSelector`; wardrobe and planner filters, `TemperatureComfort.seasonMatch(seasons:)`, `PurchaseScorer.isSeasonal`, `ShopRankingWorker` snapshot, shop cache hash, two tests.
+- **Why:** one label per garment forced a summer + spring/fall piece into "summer" (hidden by the current-season filter in October) or "all season" (shown in January).
+- **Watch:** read `garment.seasons`, never `seasonSuitability`, which is now only the stored label (type defaults, AI, older builds). There is no migration: while `seasonsRaw` is nil the set is derived on every read, and it is widened by warmth only when `"season"` is in `aiEnrichedFieldsRaw`, so anything that copies a garment must copy `seasonsRaw` and the provenance list too. Writing `seasons` sets the legacy label to `.allSeason` for two seasons on purpose. `.allSeason` is not a filter chip any more; iterate `SeasonSuitability.concrete` in UI.
+
+## 2026-11-13 — Shopping load: the catalog mapper was the bottleneck
+- **Did:** `ProductFieldMapper` (`score`, `containsBytes`, `isNormalized`, scalar-based `normalize`, `standaloneShorts`, `onePieceType(inNormalized:)`, `mentionsRing`, static `itemTypeKeywords`), `ShopCatalogService` (`CompiledPattern`, `mapConcurrently`).
+- **Why:** `bestScore` normalized its haystack (a 2 KB Terminal X path) and every phrase with a regular expression on each call, a few hundred times per product, and `String.contains` went through Foundation. Every cold open paid about 50 s of CPU before any product could appear.
+- **Watch:** inside the mapper use `score(text, phrases)` and `containsBytes` on text that is already normalized; `bestScore` and `text.contains` on long paths bring the cost back. To check a mapper change without building the app, compile `ProductFieldMapper.swift` + `GarmentTypes.swift` with small stubs (`BarcodeProduct`, `BarcodeLookupError`, `SleeveLength`), run old and new over the published catalog and compare the output files byte for byte. `ShopFeedbackStore.signals`, `searchFeedback` and `resolvedDepartment` still call `ShopCatalogService.map` on the main actor for every remembered product.
+
+## 2026-11-13 — Shopping: ignored For You picks give up their place
+- **Did:** `Logic/ShopImpressionLog.swift` (seen days per product, UserDefaults), `ShopImpressionVisibility` on For You cards in `ShopPicksView`, `resting` + `restingIDs` in `ShopPersonalSelection`, `ShopFeedbackStore.lastReaction`, `exposureSurfaceActive` for the Shopping tab in `RootView`, reset in `AccountDataService`, two tests.
+- **Why:** a held slot was freed only by "Not for me", a purchase or 14 days out of the ranking, so a pick the user scrolled past every day stayed for good and nothing showed which picks were actually seen.
+- **Watch:** `ShopImpressionLog` is deliberately not an `ObservableObject`; publishing each impression would redraw the 2,000-line shopping view. Today never counts toward staleness, so picks change between visits, not on screen. A resting product must also be excluded from replacements, or the best-ranked ignored pick takes its own slot back at once.
+
+## 2026-11-13 — Shopping: optional reason after "Not for me"
+- **Did:** `ShopDismissReason` + `dismissReasons` in `ShopFeedbackStore.State`, focused attribute blame and `priceLimits` in `signals`, `pricePenalty` in `PurchaseScorer` (quick and final score), per-attribute negatives in `ShopSearchProfile`, `ShopDismissReasonBar` in `ShopPicksView`, seven EN/HE strings.
+- **Why:** one dismissal counted equally against the product's color, brand, type, style, fit and pattern, so a "too expensive" or "wrong color" tap also pushed down a brand and type the user likes. There was no price signal at all.
+- **Watch:** `dismissReasons` stores raw strings on purpose: `State` is one Codable blob, and an unknown enum case would fail the decode and wipe all shopping feedback. `pricePenalty` is ordering only; keep it out of `prior` and the gates. The preference model is still trained at dismissal time, before any reason is known.
+
 ## 2026-11-13 — Shop catalog: prioritised crawl, split files, children's-item rule
 - **Did:** `scripts/catalog/build_catalog.py` (sitemap title/lastmod hints, `unusable_reason`, `state.json`, `order_new_pages`, `write_shards`, stores in threads, `maxSeconds`, `excludeUrlPattern`), `.github/workflows/catalog.yml` (previous run read as a folder), `stores.json`, `Services/ShopCatalogService.swift` (index + files, `childrenPattern`, `classifyAudience`, `isChildrensItem`).
 - **Why:** the catalog held about 4% of Terminal X, new pages were fetched in sitemap order, non-product pages were refetched every night, and about half of the stored items (children's, homeware, cosmetics, sold out) were ones the app discards. The app also dropped adult items because Terminal X's `categoryPath` is a list of every collection a product appears in, not a breadcrumb.

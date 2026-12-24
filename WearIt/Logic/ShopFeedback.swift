@@ -23,6 +23,24 @@ enum ShopFeedbackKind: String, Codable {
     }
 }
 
+/// Why a product was dismissed, when the user says. Without a reason every attribute of the
+/// product shares the blame; with one, only what the user named does.
+enum ShopDismissReason: String, Codable, CaseIterable, Sendable {
+    case price, color, style, type, brand, alreadyOwn
+
+    /// Prefixes of the attribute keys (`Signals.keys`) this reason is evidence against.
+    /// Price and "I have one like it" say nothing against the product's look.
+    var blamedPrefixes: [String] {
+        switch self {
+        case .color: return ["color:"]
+        case .style: return ["style:", "fit:", "pattern:"]
+        case .type: return ["type:"]
+        case .brand: return ["brand:"]
+        case .price, .alreadyOwn: return []
+        }
+    }
+}
+
 /// Learned on-device: which kinds of picks this user actually acts on.
 struct ShopPreferenceModel: Codable {
     var weights: [Double] = []
@@ -61,6 +79,9 @@ final class ShopFeedbackStore: ObservableObject {
         var keptItems: [String: ShopCatalogItem] = [:]
         /// Optional for decoding the original v1 state. Dismissals and visits also teach attributes.
         var observedItems: [String: ShopCatalogItem]?
+        /// Product id → `ShopDismissReason` raw value, for dismissals the user explained.
+        /// Stored as text so a reason this version does not know cannot fail the whole decode.
+        var dismissReasons: [String: String]?
     }
 
     @Published private(set) var state: State
@@ -97,6 +118,24 @@ final class ShopFeedbackStore: ObservableObject {
 
     func keptItem(_ id: String) -> ShopCatalogItem? { state.keptItems[id] }
 
+    /// The last time the user opened or saved this product, if ever.
+    func lastReaction(_ productID: String) -> Date? {
+        guard let actions = state.actions[productID] else { return nil }
+        return [actions[.opened], actions[.saved]].compactMap { $0 }.max()
+    }
+
+    func dismissReason(_ productID: String) -> ShopDismissReason? {
+        state.dismissReasons?[productID].flatMap(ShopDismissReason.init(rawValue:))
+    }
+
+    /// The answer to "why not?" after a dismissal. It narrows what that dismissal teaches.
+    func setDismissReason(_ reason: ShopDismissReason, for productID: String) {
+        guard state.actions[productID]?[.dismissed] != nil else { return }
+        if state.dismissReasons == nil { state.dismissReasons = [:] }
+        state.dismissReasons?[productID] = reason.rawValue
+        persist()
+    }
+
     /// Clear the in-memory signals too when the account's defaults are deleted.
     func reset() {
         state = State()
@@ -108,8 +147,19 @@ final class ShopFeedbackStore: ObservableObject {
     /// can change similar products, rather than just learning a global preference for shopping.
     struct Signals {
         var affinity: [String: Double] = [:]
+        /// Bought lately, or dismissed as "I have one like it": similar products are redundant.
         var recentPurchases: [ShopProduct] = []
+        /// Lowest price the user called too high, per category. A saved or bought product in
+        /// that category at that price or more cancels it: the price was not the real limit.
+        var priceLimits: [Category: Double] = [:]
         static let empty = Signals()
+
+        /// Ordering only: 0 up to 15% below the limit, 0.06 at it, 0.12 from 15% above it.
+        /// A sale that brings the price under the limit removes the penalty by itself.
+        func pricePenalty(for product: ShopProduct) -> Double {
+            guard let price = product.price, let limit = priceLimits[product.category], limit > 0 else { return 0 }
+            return 0.12 * min(1, max(0, (price / limit - 0.85) / 0.3))
+        }
 
         func recentPurchasePenalty(for product: ShopProduct) -> Double {
             let matches = recentPurchases.filter {
@@ -144,6 +194,8 @@ final class ShopFeedbackStore: ObservableObject {
         var mass: [String: Double] = [:]
         var exposure: [String: Double] = [:]
         var recentPurchases: [ShopProduct] = []
+        var rejectedPrices: [Category: [Double]] = [:]
+        var acceptedPrice: [Category: Double] = [:]
         let now = Date()
         for (id, actions) in state.actions {
             guard let item = state.observedItems?[id] ?? state.keptItems[id],
@@ -156,6 +208,15 @@ final class ShopFeedbackStore: ObservableObject {
             guard let date = actions[kind] else { continue }
             let age = max(0, now.timeIntervalSince(date) / 86_400)
             if kind == .bought && age <= 90 { recentPurchases.append(product) }
+            let reason = kind == .dismissed ? dismissReason(id) : nil
+            if reason == .alreadyOwn && age <= 180 { recentPurchases.append(product) }
+            if let price = product.price {
+                if reason == .price {
+                    if age <= 365 { rejectedPrices[product.category, default: []].append(price) }
+                } else if kind == .bought || kind == .saved {
+                    acceptedPrice[product.category] = max(acceptedPrice[product.category] ?? 0, price)
+                }
+            }
             let strength: Double
             switch kind {
             case .bought: strength = 3
@@ -164,7 +225,10 @@ final class ShopFeedbackStore: ObservableObject {
             case .opened: strength = 0.15
             }
             let value = strength * pow(0.5, age / 180)
+            // An explained dismissal counts only against the attribute the user named.
+            let blamed = reason?.blamedPrefixes
             for key in Signals.keys(for: product) {
+                if let blamed, !blamed.contains(where: { key.hasPrefix($0) }) { continue }
                 mass[key, default: 0] += value
                 exposure[key, default: 0] += abs(value)
             }
@@ -172,7 +236,12 @@ final class ShopFeedbackStore: ObservableObject {
         let affinity: [String: Double] = mass.reduce(into: [:]) { result, entry in
             result[entry.key] = entry.value / max(4, exposure[entry.key] ?? 0)
         }
-        return Signals(affinity: affinity, recentPurchases: recentPurchases)
+        var priceLimits: [Category: Double] = [:]
+        for (category, prices) in rejectedPrices {
+            let accepted = acceptedPrice[category] ?? 0
+            if let limit = prices.filter({ $0 > accepted }).min() { priceLimits[category] = limit }
+        }
+        return Signals(affinity: affinity, recentPurchases: recentPurchases, priceLimits: priceLimits)
     }
 
     /// Records the action and trains the model on the pick's features.
@@ -182,7 +251,11 @@ final class ShopFeedbackStore: ObservableObject {
         // Train once per kind, so tapping "open" five times isn't five lessons.
         let isNew = actions[kind] == nil
         actions[kind] = Date()
-        if kind == .dismissed { actions[.saved] = nil }
+        if kind == .dismissed {
+            actions[.saved] = nil
+            // A new dismissal is a new question; an earlier answer may no longer apply.
+            state.dismissReasons?[id] = nil
+        }
         state.actions[id] = actions
         if state.observedItems == nil { state.observedItems = [:] }
         state.observedItems?[id] = pick.product.item
