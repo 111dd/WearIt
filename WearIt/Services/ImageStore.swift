@@ -201,18 +201,24 @@ enum ImageStore {
 
     // MARK: - Miniatures
 
-    private static let miniatureMaxPixelSize: CGFloat = 240
+    /// Longest side in pixels.
+    enum Miniature: CGFloat, CaseIterable {
+        case month = 240
+        case wardrobe = 512
 
-    /// A very small, trimmed copy for the calendar month. Unlike the stored JPEG
-    /// thumbnail it keeps a cutout's transparency. Decoding full-size cutouts by
-    /// the dozen is slow, so the copy is kept in Caches. Call off-main.
-    static func loadMiniature(path: String) -> UIImage? {
+        fileprivate var fileSuffix: String { self == .month ? ".png" : "@wardrobe.png" }
+    }
+
+    /// A small, trimmed copy for the calendar month and the wardrobe. Unlike the
+    /// stored JPEG thumbnail it keeps a cutout's transparency. Decoding full-size
+    /// cutouts by the dozen is slow, so the copy is kept in Caches. Call off-main.
+    static func loadMiniature(path: String, size: Miniature = .month) -> UIImage? {
         guard let source = fileURL(path: path) else { return nil }
-        let stored = miniatureURL(for: path)
+        let stored = miniatureURL(for: path, size: size)
         if let stored, let data = try? Data(contentsOf: stored), let image = UIImage(data: data) {
             return image
         }
-        guard let image = downsample(url: source, maxPixelSize: miniatureMaxPixelSize) else { return nil }
+        guard let image = downsample(url: source, maxPixelSize: size.rawValue) else { return nil }
         let trimmed = GarmentPhotoFraming.trimmed(image)
         if let stored, let data = trimmed.pngData() {
             try? FileManager.default.createDirectory(at: stored.deletingLastPathComponent(),
@@ -227,8 +233,8 @@ enum ImageStore {
             .appendingPathComponent("WearItMiniatures", isDirectory: true)
     }
 
-    private static func miniatureURL(for path: String) -> URL? {
-        miniaturesFolder?.appendingPathComponent(path + ".png")
+    private static func miniatureURL(for path: String, size: Miniature) -> URL? {
+        miniaturesFolder?.appendingPathComponent(path + size.fileSuffix)
     }
 
     /// ImageIO downsample from an absolute file URL. Safe off the main actor.
@@ -288,7 +294,7 @@ enum ImageStore {
 
     static func delete(path: String) {
         evictCacheKeys(for: path)
-        if let miniature = miniatureURL(for: path) {
+        for miniature in Miniature.allCases.compactMap({ miniatureURL(for: path, size: $0) }) {
             try? FileManager.default.removeItem(at: miniature)
         }
         guard let url = try? baseURL().appendingPathComponent(path) else { return }

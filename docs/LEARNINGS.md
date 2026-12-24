@@ -6,6 +6,11 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
+## 2026-12-24 — The wardrobe hangs on rails, without cards
+- **Did:** One rail per kind of clothing (`WardrobeShelf`, `WardrobeShelfRow`), frameless photos (`WardrobePhoto`), one options menu and one chip row instead of four toolbar buttons and three chip rows.
+- **Why:** Frames, color dots and badges around every item were louder than the clothes, and the filters took the top of the screen.
+- **Watch:** The shadow is part of the cached image and differs in light and dark, so the cache key includes the appearance; don't add a live `.shadow` to scrolling cutouts. Pushes go through `Route` in the stack's typed `path`; add a case there instead of a view-based `NavigationLink`. `showsShelves` and `shelfGroups` are set together in `rebuildVisibleGarments`; reading `layout` in the body shows one layout with the other's items for a moment.
+
 ## 2026-12-24 — The calendar month shows looks, not dots
 - **Did:** Every month cell draws the day's look as one small image (`CalendarLookThumbnail`, `CalendarLookRenderer`). Tapping a day folds the month into the week.
 - **Why:** Dots say that something was planned, not what. The month is about 550 pt tall now, so the day card is below the fold and a tap that only moved the selection would look like nothing happened.

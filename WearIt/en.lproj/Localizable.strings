@@ -82,9 +82,6 @@
 "planner_change_reason_better_match" = "Fits the rest of the look better";
 "planner_change_reason_slot_format" = "Stronger %@ option";
 "wardrobe_sort_last_worn" = "Least recently worn";
-"wardrobe_filter_temp_format" = "Suitable for %d°";
-"wardrobe_filter_unworn" = "Never worn";
-"wardrobe_filter_forgotten" = "Forgotten (21+ days)";
 "wardrobe_filter_weather_chip" = "Today's weather";
 "wardrobe_filter_unworn_chip" = "Never worn";
 "wardrobe_filter_forgotten_chip" = "Forgotten";
@@ -112,7 +109,7 @@
 "wardrobe_sort_brand" = "Brand A–Z";
 "wardrobe_sort_category" = "Category";
 "wardrobe_current_season_filter" = "Now: %@";
-"wardrobe_show_all_seasons" = "Show all";
+"wardrobe_show_all_seasons" = "All seasons";
 "wardrobe_manual_season_filter" = "Season";
 "season_summer_short" = "Summer";
 "season_winter_short" = "Winter";
@@ -1348,9 +1345,14 @@
 
 /* Consistent wardrobe photos and subject selection */
 "wardrobe_search_prompt" = "Search name, brand or item type";
-"wardrobe_grid_density" = "Grid size";
-"wardrobe_grid_comfortable" = "Comfortable";
-"wardrobe_grid_compact" = "Compact";
+"wardrobe_options" = "View, sort and filter";
+"wardrobe_layout_title" = "View";
+"wardrobe_layout_shelves" = "On rails";
+"wardrobe_layout_large" = "Large grid";
+"wardrobe_layout_small" = "Small grid";
+"wardrobe_shelf_one_piece" = "Dresses & jumpsuits";
+"wardrobe_shelf_a11y_format" = "%1$@, %2$d items";
+"wardrobe_filter_unavailable_format" = "Unavailable · %d";
 "wardrobe_all_categories" = "All";
 "wardrobe_search_empty_title" = "No matching items";
 "wardrobe_search_empty_message" = "Try another name or clear the filters.";
@@ -1358,7 +1360,6 @@
 "photo_tool_find_photo" = "Find a better photo";
 "photo_tool_polish" = "Blur face and background";
 "photo_tool_item_actions" = "Item actions";
-"photo_tool_photo_count_format" = "%d photos";
 "photo_subject_instructions" = "Tap or press and hold the garment. For a photo of someone wearing it, you can also choose a clothing section below.";
 "photo_subject_analyzing" = "Finding subjects…";
 "photo_subject_selection_ready" = "Your selection. The original photo will be kept.";

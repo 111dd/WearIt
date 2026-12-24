@@ -71,6 +71,7 @@ enum AccountDataService {
 
         ImageStore.deleteAll()
         CalendarLookRenderer.removeAll()
+        WardrobePhotoLoader.removeAll()
         removeAppSupportFolder("WearItFeaturePrints")
 
         WidgetCenter.shared.reloadAllTimelines()

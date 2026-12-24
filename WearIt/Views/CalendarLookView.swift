@@ -385,14 +385,7 @@ struct CalendarLookView: View {
     private func downloadPhotos(for ids: [UUID]) {
         let lookup = garmentsByID
         for garment in ids.compactMap({ lookup[$0] }) {
-            CloudKitImageSyncService.shared.ensureLocalMainImage(
-                garmentID: garment.id,
-                imagePath: garment.imagePath,
-                thumbnailPath: garment.thumbnailPath,
-                updateThumbnail: { newPath in
-                    if let newPath { garment.thumbnailPath = newPath }
-                }
-            )
+            CloudKitImageSyncService.shared.ensureLocalMainImage(for: garment)
         }
     }
 

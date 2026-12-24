@@ -76,6 +76,18 @@ final class CloudKitImageSyncService {
         }
     }
 
+    /// Downloads a garment's main photo when this device doesn't have it yet.
+    func ensureLocalMainImage(for garment: Garment) {
+        ensureLocalMainImage(
+            garmentID: garment.id,
+            imagePath: garment.imagePath,
+            thumbnailPath: garment.thumbnailPath,
+            updateThumbnail: { newPath in
+                if let newPath { garment.thumbnailPath = newPath }
+            }
+        )
+    }
+
     func ensureLocalMainImage(
         garmentID: UUID,
         imagePath: String?,
