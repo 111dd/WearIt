@@ -96,6 +96,10 @@ final class Garment {
     var shopProductURL: String?
     var purchasedAt: Date?
     var purchaseStore: String?
+    /// What the user paid, for cost per wear. Optional and additive for CloudKit.
+    var purchasePrice: Double?
+    /// ISO code from the shop. nil = the device's own currency.
+    var purchaseCurrency: String?
     /// appConfirmation / manual; reserved for a future user-reviewed receipt import.
     var purchaseSourceRaw: String?
     @Attribute(.externalStorage) var purchaseReceiptData: Data?
@@ -110,6 +114,12 @@ final class Garment {
     var outfitIDStrings: [String] = []
 
     // MARK: - Computed Properties
+
+    /// The currency `purchasePrice` is written in.
+    @Transient
+    var priceCurrency: String {
+        purchaseCurrency ?? Locale.current.currency?.identifier ?? "ILS"
+    }
     
     /// Safe accessor for colorTags that handles nil (legacy data)
     @Transient

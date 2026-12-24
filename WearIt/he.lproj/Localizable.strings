@@ -1659,3 +1659,18 @@
 "complete_look_department_detail" = "צריך לבחור באילו בגדים לסגנן אותך, ואז אפשר להתאים מוצרים ללוק.";
 "complete_look_footer" = "ההתאמה נעשית במכשיר שלך. החנויות רואות משהו רק כשפותחים מוצר או כשהתמונה שלו נטענת.";
 "complete_look_bought" = "נוסף לארון שלך";
+
+/* Item page */
+"garment_page_size_format" = "מידה %@";
+"garment_page_times_worn" = "פעמים לבשת";
+"garment_page_last_worn" = "בפעם האחרונה";
+"garment_page_not_yet" = "עוד לא";
+"garment_page_per_wear" = "ללבישה";
+"garment_page_add_price" = "הוספת מחיר";
+"garment_page_looks_title" = "איך לבשת אותו";
+"garment_page_comfortable" = "נוח בין";
+"garment_page_bought" = "נקנה ב־";
+"garment_page_build_look" = "לבנות לוק סביבו";
+"purchase_price" = "מחיר";
+"planner_build_look_done_format" = "%1$@: לוק חדש סביב %2$@";
+"planner_build_look_no_day" = "כל הימים הקרובים כבר נלבשו או אושרו, אז לא שינינו אף לוק.";

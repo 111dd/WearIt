@@ -12,6 +12,17 @@ import UIKit
 // MARK: - Loader
 
 enum WardrobePhotoLoader {
+    /// A place on a rail or in the grid, or the large photo on the item's own page.
+    enum Detail: String {
+        case tile, page
+    }
+
+    struct Output {
+        let image: UIImage?
+        /// The main photo isn't on this device yet.
+        let isMissingPhoto: Bool
+    }
+
     struct Source: Hashable {
         let garmentID: UUID
         let imagePath: String?
@@ -27,11 +38,40 @@ enum WardrobePhotoLoader {
             legacyData = garment.imagePath == nil && garment.thumbnailPath == nil ? garment.imageData : nil
             icon = garment.category.icon
         }
+
+        /// One of the garment's other photos.
+        init(_ garment: Garment, photoPath: String) {
+            garmentID = garment.id
+            imagePath = photoPath
+            thumbnailPath = photoPath == garment.imagePath ? garment.thumbnailPath : nil
+            legacyData = nil
+            icon = garment.category.icon
+        }
+    }
+
+    /// Loads one photo after the other. A fast scroll asks for dozens at once, and
+    /// decoding them all together takes the cores that scrolling itself needs.
+    private actor Lane {
+        func load(_ source: Source, detail: Detail, isDark: Bool) -> Output? {
+            // The item may have scrolled away while it waited.
+            guard !Task.isCancelled else { return nil }
+            return WardrobePhotoLoader.load(source, detail: detail, isDark: isDark)
+        }
+    }
+
+    private static let tileLanes = [Lane(), Lane()]
+    /// Its own lane, so an opened item never waits for the rails.
+    private static let pageLane = Lane()
+
+    static func photo(_ source: Source, detail: Detail, isDark: Bool) async -> Output? {
+        let lane = detail == .page ? pageLane : tileLanes[Int(source.garmentID.uuid.0) % tileLanes.count]
+        return await lane.load(source, detail: detail, isDark: isDark)
     }
 
     private static let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 40 * 1024 * 1024
+        // About a hundred tiles: enough to scroll back without decoding again.
+        cache.totalCostLimit = 120 * 1024 * 1024
         return cache
     }()
 
@@ -39,33 +79,45 @@ enum WardrobePhotoLoader {
         cache.removeAllObjects()
     }
 
-    private static func cacheKey(_ source: Source, isDark: Bool) -> NSString {
-        "\(source.garmentID.uuidString)|\(source.imagePath ?? "-")|\(source.thumbnailPath ?? "-")|\(isDark)" as NSString
+    private static func cacheKey(_ source: Source, detail: Detail, isDark: Bool) -> NSString {
+        "\(detail.rawValue)|\(source.garmentID.uuidString)|\(source.imagePath ?? "-")|\(source.thumbnailPath ?? "-")|\(isDark)" as NSString
     }
 
     /// Memory only, safe on the main thread.
-    static func cached(_ source: Source, isDark: Bool) -> UIImage? {
-        cache.object(forKey: cacheKey(source, isDark: isDark))
+    static func cached(_ source: Source, detail: Detail, isDark: Bool) -> UIImage? {
+        cache.object(forKey: cacheKey(source, detail: detail, isDark: isDark))
     }
 
-    /// Reads and decodes files: call off-main.
-    static func load(_ source: Source, isDark: Bool) -> UIImage? {
-        if let cached = cached(source, isDark: isDark) { return cached }
-        let main = source.imagePath.flatMap { ImageStore.loadMiniature(path: $0, size: .wardrobe) }
+    /// Reads and decodes files.
+    private static func load(_ source: Source, detail: Detail, isDark: Bool) -> Output {
+        if let cached = cached(source, detail: detail, isDark: isDark) {
+            return Output(image: cached, isMissingPhoto: false)
+        }
+        let main = source.imagePath.flatMap { mainPhoto(path: $0, detail: detail) }
+        let isMissing = main == nil && source.imagePath != nil
         guard let photo = main
                 ?? source.thumbnailPath.flatMap({ ImageStore.loadMiniature(path: $0, size: .wardrobe) })
-                ?? source.legacyData.flatMap({
-                    ImageStore.downsample(data: $0, maxPixelSize: ImageStore.Miniature.wardrobe.rawValue)
-                })
-        else { return nil }
+                ?? source.legacyData.flatMap({ ImageStore.downsample(data: $0, maxPixelSize: maxPixelSize(detail)) })
+        else { return Output(image: nil, isMissingPhoto: isMissing) }
 
         let image = styled(photo, isDark: isDark)
         // The stand-in for a photo that is still downloading isn't kept.
-        if main != nil || source.imagePath == nil {
+        if !isMissing {
             let cost = Int(image.size.width * image.scale * image.size.height * image.scale) * 4
-            cache.setObject(image, forKey: cacheKey(source, isDark: isDark), cost: cost)
+            cache.setObject(image, forKey: cacheKey(source, detail: detail, isDark: isDark), cost: cost)
         }
-        return image
+        return Output(image: image, isMissingPhoto: isMissing)
+    }
+
+    private static func maxPixelSize(_ detail: Detail) -> CGFloat {
+        detail == .page ? 1200 : ImageStore.Miniature.wardrobe.rawValue
+    }
+
+    private static func mainPhoto(path: String, detail: Detail) -> UIImage? {
+        guard detail == .page else { return ImageStore.loadMiniature(path: path, size: .wardrobe) }
+        return ImageStore.fileURL(path: path)
+            .flatMap { ImageStore.downsample(url: $0, maxPixelSize: maxPixelSize(detail)) }
+            .map(GarmentPhotoFraming.trimmed)
     }
 
     private static func styled(_ photo: UIImage, isDark: Bool) -> UIImage {
@@ -98,25 +150,33 @@ enum WardrobePhotoLoader {
 
 struct WardrobePhoto: View {
     let source: WardrobePhotoLoader.Source
+    var detail: WardrobePhotoLoader.Detail = .tile
     var isUnavailable = false
+    /// The photo is only in iCloud so far.
+    var onMissingPhoto: () -> Void = {}
 
     private struct TaskID: Hashable {
         let source: WardrobePhotoLoader.Source
         let isDark: Bool
     }
 
-    @State private var image: UIImage?
+    @State private var loaded: UIImage?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isDark: Bool { colorScheme == .dark }
 
+    private var image: UIImage? {
+        if let current = WardrobePhotoLoader.cached(source, detail: detail, isDark: isDark) ?? loaded { return current }
+        // The page opens with the tile's image and sharpens a moment later.
+        return detail == .page ? WardrobePhotoLoader.cached(source, detail: .tile, isDark: isDark) : nil
+    }
+
     var body: some View {
         ZStack {
-            if let image = image ?? WardrobePhotoLoader.cached(source, isDark: isDark) {
+            if let image {
                 Image(uiImage: image)
                     .resizable()
-                    .interpolation(.high)
                     .scaledToFit()
                     .opacity(isUnavailable ? 0.4 : 1)
                     .overlay(alignment: .topLeading) {
@@ -131,13 +191,15 @@ struct WardrobePhoto: View {
             }
         }
         .task(id: TaskID(source: source, isDark: isDark)) {
-            let source = source
-            let isDark = isDark
-            let loaded = await Task.detached(priority: .userInitiated) {
-                WardrobePhotoLoader.load(source, isDark: isDark)
-            }.value
-            guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion || image != nil ? nil : .easeOut(duration: 0.15)) { image = loaded }
+            if let cached = WardrobePhotoLoader.cached(source, detail: detail, isDark: isDark) {
+                // Held here too, so the cache may drop it while the item is on screen.
+                loaded = cached
+                return
+            }
+            guard let output = await WardrobePhotoLoader.photo(source, detail: detail, isDark: isDark),
+                  !Task.isCancelled else { return }
+            withAnimation(reduceMotion || image != nil ? nil : .easeOut(duration: 0.15)) { loaded = output.image }
+            if output.isMissingPhoto { onMissingPhoto() }
         }
     }
 

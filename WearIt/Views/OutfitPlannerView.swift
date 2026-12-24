@@ -337,6 +337,10 @@ struct OutfitPlannerView: View {
                 expandedWornDayDates.insert(boardState.days[index].date)
                 expandedDayDetails.insert(index)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .buildLookAroundGarment)) { notification in
+                guard let id = notification.userInfo?["garmentID"] as? UUID else { return }
+                buildLook(around: id)
+            }
             .sheet(item: $activeSheet) { sheet in
                 plannerSheet(sheet)
             }
@@ -4095,9 +4099,57 @@ struct OutfitPlannerView: View {
         case different
     }
 
+    /// From the item page: keep one piece and dress the rest around it, on the first
+    /// day that is still open. A worn or confirmed look is never replaced.
+    private func buildLook(around garmentID: UUID) {
+        guard let garment = garment(for: garmentID), !garment.isCurrentlyUnavailable else { return }
+        let openDays = boardState.days.indices.filter {
+            !isUniformOnlyDay($0) && lookWearStatus(dayIndex: $0, lookTime: .day) == nil
+        }
+        func slot(on dayIndex: Int) -> OutfitSlot {
+            OutfitSlot.allocationSlot(for: garment, assignments: assignmentIDs(dayIndex: dayIndex, lookTime: .day))
+                ?? OutfitSlot.from(garment: garment)
+        }
+        // A place the user locked for another piece sends it to the next day.
+        let free = openDays.first { index in
+            let place = slot(on: index)
+            let day = boardState.days[index]
+            return day.garmentID(for: place) == garmentID || !day.isLocked(place)
+        }
+        guard let dayIndex = free ?? openDays.first else {
+            boardState.alertMessage = String(localized: "planner_build_look_no_day")
+            boardState.showUnavailableAlert = true
+            return
+        }
+
+        let previousPieces = boardState.days.map { Set($0.assignedGarmentIDs) }
+        let place = slot(on: dayIndex)
+        if boardState.days[dayIndex].garmentID(for: place) != garmentID {
+            guard canPlace(garment, in: place, dayIndex: dayIndex, lookTime: .day),
+                  boardState.assignGarment(
+                    garmentID, toDay: dayIndex, toSlot: place, garments: allGarments,
+                    allowRepeats: allowRepeatedItems || flexibleReuseCategories.contains(garment.category)
+                  ) else { return }
+            for index in boardState.days.indices { synchronizeEveningLinks(forDay: index) }
+        }
+        boardState.days[dayIndex].setGarment(garmentID, for: place, locked: true)
+        refreshDayLook(dayIndex, around: garment)
+        // At once: the planner reloads the saved plans when its tab opens.
+        let changedDays = boardState.days.indices.filter {
+            $0 == dayIndex || Set(boardState.days[$0].assignedGarmentIDs) != previousPieces[$0]
+        }
+        persistPlans(for: changedDays, immediate: true)
+
+        selectedDayIndex = dayIndex
+        showStatusToast(String(format: String(localized: "planner_build_look_done_format"),
+                               dayName(for: dayIndex), garment.displayTitle))
+    }
+
     /// Regenerates the day look only. No taste / affinity / recommendation feedback.
+    /// `around` is a locked piece the rest should match. The user never saw the look
+    /// this starts from, so it isn't logged as a rejected one.
     @discardableResult
-    private func refreshDayLook(_ dayIndex: Int, variation: LookVariation? = nil) -> Bool {
+    private func refreshDayLook(_ dayIndex: Int, variation: LookVariation? = nil, around kept: Garment? = nil) -> Bool {
         guard dayIndex < boardState.days.count else { return false }
         let exposurePrevious = assignmentIDs(dayIndex: dayIndex, lookTime: .day)
         defer { rememberExposureOrigin(previous: exposurePrevious, dayIndex: dayIndex, lookTime: .day, origin: .refreshed) }
@@ -4169,6 +4221,7 @@ struct OutfitPlannerView: View {
                 modelContext: context,
                 excludedIDs: excludedMerged,
                 penalizedIDs: crossDay.soft,
+                locked: kept,
                 selection: lookSelection(for: dayIndex, ctx: ctx, allowsCuriosity: false)
             )
         }
@@ -4191,7 +4244,7 @@ struct OutfitPlannerView: View {
         }
 
         synchronizeEveningLinks(forDay: dayIndex)
-        if !exposurePrevious.isEmpty {
+        if !exposurePrevious.isEmpty, kept == nil {
             let kind: LookDecision.Kind
             switch variation {
             case .similar?: kind = .refreshedSimilar
@@ -4204,7 +4257,7 @@ struct OutfitPlannerView: View {
         boardState.days[dayIndex].regenVersion += 1
         persistDayPlan(dayIndex)
 
-        if !didChange {
+        if !didChange, kept == nil {
             boardState.alertMessage = String(localized: "planner_no_alternatives")
             boardState.showUnavailableAlert = true
         }

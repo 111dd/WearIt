@@ -10,6 +10,8 @@ struct EditGarmentView: View {
 
     @Bindable var garment: Garment
     let initialPhotoTool: GarmentPhotoTool?
+    /// Called instead of `dismiss` when the item's own page is open underneath.
+    let onDelete: (() -> Void)?
     @State private var photoTool: GarmentPhotoTool?
     @State private var didOpenInitialPhotoTool = false
     @State private var photoAdvice: GarmentPhotoFraming.Advice?
@@ -51,9 +53,10 @@ struct EditGarmentView: View {
 
     private let feedback = UIImpactFeedbackGenerator(style: .medium)
 
-    init(garment: Garment, initialPhotoTool: GarmentPhotoTool? = nil) {
+    init(garment: Garment, initialPhotoTool: GarmentPhotoTool? = nil, onDelete: (() -> Void)? = nil) {
         self.garment = garment
         self.initialPhotoTool = initialPhotoTool
+        self.onDelete = onDelete
     }
 
     private var categoryColumns: [GridItem] {
@@ -149,13 +152,19 @@ struct EditGarmentView: View {
         }
         .onAppear {
             brandText = garment.brand ?? ""
-            BrandStore.syncFromGarments(context: context)
-            loadOccasionWearCounts()
             prepareLegacyPrimaryIfNeeded()
             if !didOpenInitialPhotoTool {
                 didOpenInitialPhotoTool = true
                 photoTool = initialPhotoTool
             }
+        }
+        .task {
+            // Off-main: reading the whole wear history delayed the opening.
+            occasionWearCounts = await GarmentWearHistory.load(for: garment.id, in: context.container).occasionCounts
+        }
+        .onChange(of: showDetails) { _, isShown in
+            // The brand list is only needed here.
+            if isShown { BrandStore.syncFromGarments(context: context) }
         }
         .task(id: "\(garment.imagePath ?? "")|\(garment.thumbnailPath ?? "")") {
             await loadHeroImage()
@@ -810,17 +819,6 @@ struct EditGarmentView: View {
         .accessibilityAddTraits(fits ? .isSelected : [])
     }
 
-    private func loadOccasionWearCounts() {
-        let descriptor = FetchDescriptor<WearEvent>(
-            predicate: #Predicate { event in event.occasionRaw != nil }
-        )
-        let events = (try? context.fetch(descriptor)) ?? []
-        let id = garment.id
-        occasionWearCounts = GarmentOccasionProfile.wearCounts(
-            from: events.filter { $0.garmentIDs.contains(id) }
-        )[id] ?? [:]
-    }
-
     private var attributesCard: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             DSSectionHeader(String(localized: "garment_attributes"), icon: "slider.horizontal.3")
@@ -1345,7 +1343,7 @@ struct EditGarmentView: View {
             try context.save()
             Task { await GarmentImagePersistence.shared.remove(paths: photoPaths) }
             NotificationCenter.default.post(name: .garmentDeleted, object: garment.id)
-            dismiss()
+            if let onDelete { onDelete() } else { dismiss() }
         } catch {
             errorMessage = String(
                 format: NSLocalizedString("add_garment_save_failed_format", comment: ""),

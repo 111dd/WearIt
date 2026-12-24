@@ -6,6 +6,11 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
+## 2026-12-24 — A tap in the wardrobe redrew the wardrobe
+- **Did:** Garments in the wardrobe are separate `Equatable` views with a lazy menu view; wear history is read in `Task.detached` with its own `ModelContext` (`GarmentWearHistory`); the daily question is prepared after the screen settles; `WardrobePhotoLoader` decodes in two lanes; opening an item shows `GarmentDetailView`, not the form.
+- **Why:** `NavigationStack(path:)` state lives on the screen, so every push re-ran its body, and each garment's `contextMenu` content was built inline with dozens of localized strings. `EditGarmentView.onAppear` also synced brands and read every wear event while it opened. Found by reading, not measured.
+- **Watch:** `WardrobeShelfItem` / `WardrobeGridItem` don't compare `onAction`, so it must not capture values that change with the screen (read the store or `@State`). Don't put `@Query` for wear events back on `WardrobeView`: it refetches on every save. In a horizontal `ScrollView`, `containerRelativeFrame(.vertical)` belongs on the scroll view, not on its pages. `refreshDayLook(around:)` skips the decision log on purpose: the user never saw the look it starts from.
+
 ## 2026-12-24 — The wardrobe hangs on rails, without cards
 - **Did:** One rail per kind of clothing (`WardrobeShelf`, `WardrobeShelfRow`), frameless photos (`WardrobePhoto`), one options menu and one chip row instead of four toolbar buttons and three chip rows.
 - **Why:** Frames, color dots and badges around every item were louder than the clothes, and the filters took the top of the screen.

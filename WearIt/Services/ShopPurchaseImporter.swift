@@ -20,8 +20,11 @@ final class ShopPurchaseImporter {
         let store: String?
         let date: Date?
         let source: String?
+        let price: Double?
+        let currency: String?
         init(_ garment: Garment) {
             productID = garment.shopProductID; productURL = garment.shopProductURL
+            price = garment.purchasePrice; currency = garment.purchaseCurrency
             store = garment.purchaseStore; date = garment.purchasedAt; source = garment.purchaseSourceRaw
         }
         func restore(_ garment: Garment, onlyMatching expected: Facts? = nil) {
@@ -30,6 +33,9 @@ final class ShopPurchaseImporter {
             if expected == nil || garment.purchaseStore == expected?.store { garment.purchaseStore = store }
             if expected == nil || garment.purchasedAt == expected?.date { garment.purchasedAt = date }
             if expected == nil || garment.purchaseSourceRaw == expected?.source { garment.purchaseSourceRaw = source }
+            if expected == nil || (garment.purchasePrice == expected?.price && garment.purchaseCurrency == expected?.currency) {
+                garment.purchasePrice = price; garment.purchaseCurrency = currency
+            }
         }
     }
 
@@ -52,6 +58,7 @@ final class ShopPurchaseImporter {
             if existing.purchasedAt == nil {
                 existing.purchasedAt = Date()
                 existing.purchaseSourceRaw = "appConfirmation"
+                if existing.purchasePrice == nil { Self.recordPrice(of: product, on: existing) }
             }
             do { if previous != Facts(existing) { try context.save() } }
             catch { previous.restore(existing); throw error }
@@ -63,6 +70,7 @@ final class ShopPurchaseImporter {
         garment.purchaseStore = product.storeName
         garment.purchasedAt = Date()
         garment.purchaseSourceRaw = "appConfirmation"
+        Self.recordPrice(of: product, on: garment)
         garment.ownerID = profile?.id
         garment.createdAt = Date()
         garment.userTitleOverride = product.title
@@ -82,6 +90,13 @@ final class ShopPurchaseImporter {
         }
         loadPhoto(for: garment.id, product: product, context: context)
         return Result(garment: garment, inserted: true)
+    }
+
+    /// The catalog price on the day of the purchase; the user can correct it on the item.
+    private static func recordPrice(of product: ShopProduct, on garment: Garment) {
+        guard let price = product.price else { return }
+        garment.purchasePrice = price
+        garment.purchaseCurrency = product.item.currency ?? "ILS"
     }
 
     func undo(_ result: Result, profile: UserProfile?, context: ModelContext) throws {

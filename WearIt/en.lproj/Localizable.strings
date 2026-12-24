@@ -1640,3 +1640,18 @@
 "complete_look_department_detail" = "Choose which clothes to style you in, and products can be matched to this look.";
 "complete_look_footer" = "Matching happens on your device. Stores see something only when you open a product or its photo loads.";
 "complete_look_bought" = "Added to your wardrobe";
+
+/* Item page */
+"garment_page_size_format" = "Size %@";
+"garment_page_times_worn" = "times worn";
+"garment_page_last_worn" = "last worn";
+"garment_page_not_yet" = "Not yet";
+"garment_page_per_wear" = "per wear";
+"garment_page_add_price" = "add price";
+"garment_page_looks_title" = "How you wore it";
+"garment_page_comfortable" = "Comfortable at";
+"garment_page_bought" = "Bought on";
+"garment_page_build_look" = "Build a look around it";
+"purchase_price" = "Price";
+"planner_build_look_done_format" = "%1$@: a new look around %2$@";
+"planner_build_look_no_day" = "Every upcoming day is already worn or confirmed, so no look was changed.";

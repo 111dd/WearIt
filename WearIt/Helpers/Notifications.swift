@@ -28,6 +28,9 @@ extension Notification.Name {
     /// Calendar → planner hand-off. `userInfo["date"]` is the start-of-day to focus.
     static let openPlannerDay = Notification.Name("OpenPlannerDay")
 
+    /// Item page → planner: dress a day around one piece. `userInfo["garmentID"]` is the garment's id.
+    static let buildLookAroundGarment = Notification.Name("BuildLookAroundGarment")
+
     // Planner debounced persistence
     static let plannerFlushDirtyPlans = Notification.Name("PlannerFlushDirtyPlans")
 

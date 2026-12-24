@@ -11,6 +11,7 @@ struct GarmentPurchaseView: View {
     @State private var store: String
     @State private var date: Date
     @State private var hasDate: Bool
+    @State private var priceText: String
     @State private var receipt: Data?
     @State private var preview: UIImage?
     @State private var selectedPhoto: PhotosPickerItem?
@@ -25,6 +26,7 @@ struct GarmentPurchaseView: View {
         _store = State(initialValue: garment.purchaseStore ?? "")
         _date = State(initialValue: garment.purchasedAt ?? Date())
         _hasDate = State(initialValue: garment.purchasedAt != nil)
+        _priceText = State(initialValue: garment.purchasePrice?.formatted(Self.priceFormat) ?? "")
         _receipt = State(initialValue: garment.purchaseReceiptData)
     }
 
@@ -33,6 +35,15 @@ struct GarmentPurchaseView: View {
             Form {
                 Section {
                     TextField(String(localized: "purchase_store"), text: $store)
+                    LabeledContent(String(localized: "purchase_price")) {
+                        HStack(spacing: DS.Spacing.xs) {
+                            TextField(String(localized: "purchase_price"), text: $priceText, prompt: Text(verbatim: "0"))
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                            Text(currencySymbol)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Toggle(String(localized: "purchase_date_known"), isOn: $hasDate)
                     if hasDate {
                         DatePicker(String(localized: "purchase_date"), selection: $date, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
@@ -96,6 +107,23 @@ struct GarmentPurchaseView: View {
         .withLocalAppBackdropPainted()
     }
 
+    private static let priceFormat = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
+
+    /// nil = no price. Text that isn't a number keeps the saved price.
+    private var typedPrice: Double? {
+        let text = priceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return nil }
+        guard let value = try? Double(text, format: .number) else { return garment.purchasePrice }
+        return value.isFinite && value > 0 ? value : nil
+    }
+
+    private var currencySymbol: String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.currencyCode = garment.priceCurrency
+        return formatter.currencySymbol
+    }
+
     @MainActor
     private func prepareReceipt() async {
         isPreparing = true
@@ -138,15 +166,21 @@ struct GarmentPurchaseView: View {
     private func save() {
         guard !garment.isDeleted, garment.modelContext != nil else { failed = true; return }
         let old = (garment.purchaseStore, garment.purchasedAt, garment.purchaseReceiptData, garment.purchaseSourceRaw)
+        let oldPrice = (garment.purchasePrice, garment.purchaseCurrency)
         let newStore = store.trimmingCharacters(in: .whitespacesAndNewlines)
         garment.purchaseStore = newStore.isEmpty ? nil : newStore
         garment.purchasedAt = hasDate ? date : nil
         garment.purchaseReceiptData = receipt
+        let newPrice = typedPrice
+        // Keeps the currency the price was typed in, also if the device changes region later.
+        garment.purchaseCurrency = newPrice == nil ? nil : garment.priceCurrency
+        garment.purchasePrice = newPrice
         if old.0 != garment.purchaseStore || old.1 != garment.purchasedAt { garment.purchaseSourceRaw = "manual" }
         do { try context.save(); dismiss() }
         catch {
             garment.purchaseStore = old.0; garment.purchasedAt = old.1
             garment.purchaseReceiptData = old.2; garment.purchaseSourceRaw = old.3
+            garment.purchasePrice = oldPrice.0; garment.purchaseCurrency = oldPrice.1
             failed = true
         }
     }
