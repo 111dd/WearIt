@@ -99,6 +99,9 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openPlannerDay)) { _ in
             selected = .planner
         }
+        .onReceive(NotificationCenter.default.publisher(for: .buildLookAroundGarment)) { _ in
+            selected = .planner
+        }
         .onOpenURL { url in
             if url.host == "planner" {
                 selected = .planner

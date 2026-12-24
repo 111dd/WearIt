@@ -11,7 +11,6 @@ struct WardrobeView: View {
     @AppStorage("wardrobe.layout") private var layout: WardrobeLayout = .shelves
 
     @Query(sort: \Garment.createdAt, order: .reverse) private var allGarments: [Garment]
-    @Query private var wearEvents: [WearEvent]
 
     enum WardrobeSort: String, CaseIterable, Identifiable {
         case newest
@@ -64,15 +63,9 @@ struct WardrobeView: View {
         }
     }
 
-    private enum Route: Hashable {
-        case garment(Garment)
-        case photo(Garment, GarmentPhotoTool)
-        case shelf(WardrobeShelf)
-        case unavailable
-    }
+    @State private var path: [WardrobeRoute] = []
+    @Namespace private var zoom
 
-    @State private var path: [Route] = []
-    
     // Filter States
     /// Used by the grid. The shelves already separate the kinds.
     @State private var selectedShelf: WardrobeShelf? = nil
@@ -99,6 +92,17 @@ struct WardrobeView: View {
     @AppStorage("wardrobeMicroQuestionLastDay") private var microQuestionLastDay = ""
     @State private var microQuestionDismissed = false
     @State private var microQuestion: WardrobeMicroQuestion?
+    /// Prepared while the wardrobe is open, shown the next time it appears: a card
+    /// that slides in late would move the clothes under the finger.
+    @State private var preparedQuestion: WardrobeMicroQuestion?
+    /// The day the question was last looked for. nil = look again.
+    @State private var questionPreparedOn: String?
+    @State private var scrollActivity = ScrollActivity()
+
+    /// Not observed: a scroll that starts or stops must not redraw the screen.
+    private final class ScrollActivity {
+        var isActive = false
+    }
     /// Earliest time to ask the next "which look?" question.
     @AppStorage("tasteQuestionNextDate") private var tasteQuestionNextDate = 0.0
     @State private var tasteQuestion: TasteQuestion?
@@ -107,11 +111,20 @@ struct WardrobeView: View {
         Calendar.current.date(byAdding: .day, value: -21, to: currentDate) ?? currentDate
     }
 
+    private var needsWearHistory: Bool {
+        showUnwornOnly || showForgottenOnly || selectedSort == .lastWorn
+    }
+
+    private func fetchWearEvents() -> [WearEvent] {
+        (try? context.fetch(FetchDescriptor<WearEvent>())) ?? []
+    }
+
     // Filtered results. `latestWearMap` is passed in and built once per rebuild:
     // as a computed property it walked every wear event inside each filter and
     // sort comparison.
     private func filtered(latestWearMap: [UUID: Date]) -> [Garment] {
-        var result = allGarments
+        // An item deleted a moment ago is still in the query's results.
+        var result = allGarments.filter { $0.modelContext != nil }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty {
             result = result.filter { garment in
@@ -170,7 +183,8 @@ struct WardrobeView: View {
     }
 
     private func rebuildVisibleGarments() {
-        let latestWearMap = WearHistoryService.latestWearMap(events: wearEvents)
+        // Reading the whole wear history is slow: only for a filter or an order that needs it.
+        let latestWearMap = needsWearHistory ? WearHistoryService.latestWearMap(events: fetchWearEvents()) : [:]
         var result = filtered(latestWearMap: latestWearMap)
         switch selectedSort {
         case .newest:
@@ -200,7 +214,6 @@ struct WardrobeView: View {
         shelfGroups = WardrobeShelf.groups(result)
         showsShelves = wantsShelves
         unavailableCount = allGarments.filter(\.isCurrentlyUnavailable).count
-        microQuestion = resolveMicroQuestion()
     }
 
     private func scheduleRebuildVisibleGarments() {
@@ -239,13 +252,20 @@ struct WardrobeView: View {
                         addButton
                     }
                 }
-                .navigationDestination(for: Route.self) { destination(for: $0) }
+                .navigationDestination(for: WardrobeRoute.self) { destination(for: $0) }
                 .onAppear {
-                    rebuildVisibleGarments()
                     refreshCurrentDate()
+                    rebuildVisibleGarments()
+                    showPreparedQuestion()
                 }
+                .task { await prepareQuestion() }
                 .onReceive(NotificationCenter.default.publisher(for: .garmentUpdated)) { _ in
+                    forgetQuestion()
                     scheduleRebuildVisibleGarments()
+                }
+                .onChange(of: allGarments.count) { _, _ in
+                    // The question may be about an item that is gone.
+                    forgetQuestion()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .wardrobeRebuildVisible)) { _ in
                     rebuildVisibleGarments()
@@ -264,6 +284,8 @@ struct WardrobeView: View {
             Button(String(localized: "action_cancel"), role: .cancel) { pendingDelete = nil }
             Button(String(localized: "action_delete"), role: .destructive) {
                 if let g = pendingDelete {
+                    // Its own page can't stay open.
+                    path.removeAll(where: \.showsGarment)
                     context.delete(g)
                     try? context.save()
                     pendingDelete = nil
@@ -276,17 +298,29 @@ struct WardrobeView: View {
     }
 
     @ViewBuilder
-    private func destination(for route: Route) -> some View {
+    private func destination(for route: WardrobeRoute) -> some View {
         switch route {
-        case .garment(let garment):
-            EditGarmentView(garment: garment)
+        case .garment(let garment, let source):
+            GarmentDetailView(
+                garment: garment,
+                onEdit: { path.append(.edit(garment)) },
+                onAction: { perform($0, on: garment) }
+            )
+            .navigationTransition(.zoom(sourceID: source, in: zoom))
+        case .edit(let garment):
+            EditGarmentView(garment: garment, onDelete: closeDeletedGarment)
         case .photo(let garment, let tool):
-            EditGarmentView(garment: garment, initialPhotoTool: tool)
+            EditGarmentView(garment: garment, initialPhotoTool: tool, onDelete: closeDeletedGarment)
         case .shelf(let shelf):
             shelfPage(shelf)
         case .unavailable:
             UnavailableItemsView()
         }
+    }
+
+    /// Leaves the editor and the item's page in one step.
+    private func closeDeletedGarment() {
+        path.removeAll(where: \.showsGarment)
     }
 
     // Built in typed steps: as one array literal it is slow to type-check.
@@ -295,7 +329,6 @@ struct WardrobeView: View {
                                showForgottenOnly, showUnavailableOnly]
         var parts: [String] = toggles.map { $0 ? "1" : "0" }
         parts.append(String(allGarments.count))
-        parts.append(String(wearEvents.count))
         parts.append(searchText)
         parts.append(selectedShelf?.rawValue ?? "-")
         parts.append(layout.rawValue)
@@ -352,10 +385,11 @@ struct WardrobeView: View {
                 } else if showsShelves {
                     shelves
                 } else {
-                    garmentGrid(visibleGarments)
+                    garmentGrid(visibleGarments, screen: "grid")
                 }
             }
         }
+        .onScrollPhaseChange { _, phase in scrollActivity.isActive = phase != .idle }
     }
 
     private var emptyState: some View {
@@ -393,7 +427,10 @@ struct WardrobeView: View {
                 WardrobeShelfRow(group: group, scale: horizontalSizeClass == .regular ? 1.35 : 1) {
                     shelfHeader(group)
                 } item: { garment, slot in
-                    shelfItem(garment, slot: slot, hangs: group.shelf.hangs)
+                    WardrobeShelfItem(garment: garment, slot: slot, hangs: group.shelf.hangs, namespace: zoom) {
+                        perform($0, on: garment)
+                    }
+                    .equatable()
                 }
             }
         }
@@ -402,7 +439,7 @@ struct WardrobeView: View {
     }
 
     private func shelfHeader(_ group: WardrobeShelfGroup) -> some View {
-        NavigationLink(value: Route.shelf(group.shelf)) {
+        NavigationLink(value: WardrobeRoute.shelf(group.shelf)) {
             HStack(spacing: DS.Spacing.xs) {
                 Text(group.shelf.title)
                     .font(.headline)
@@ -425,20 +462,6 @@ struct WardrobeView: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func shelfItem(_ garment: Garment, slot: CGSize, hangs: Bool) -> some View {
-        NavigationLink(value: Route.garment(garment)) {
-            WardrobePhoto(source: .init(garment), isUnavailable: garment.isCurrentlyUnavailable)
-                .frame(width: slot.width, height: slot.height, alignment: hangs ? .top : .bottom)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu { wardrobeContextMenu(for: garment) }
-        .accessibilityLabel(accessibilityLabel(for: garment))
-        .task(id: garment.imagePath) {
-            CloudKitImageSyncService.shared.ensureLocalMainImage(for: garment)
-        }
-    }
-
     /// Everything on one shelf, with names.
     private func shelfPage(_ shelf: WardrobeShelf) -> some View {
         let garments = shelfGroups.first { $0.shelf == shelf }?.garments ?? []
@@ -448,7 +471,7 @@ struct WardrobeView: View {
                 if garments.isEmpty {
                     emptyState
                 } else {
-                    garmentGrid(garments)
+                    garmentGrid(garments, screen: "page")
                 }
             }
         }
@@ -463,44 +486,18 @@ struct WardrobeView: View {
 
     // MARK: - Grid
 
-    private func garmentGrid(_ garments: [Garment]) -> some View {
+    private func garmentGrid(_ garments: [Garment], screen: String) -> some View {
         LazyVGrid(columns: wardrobeColumns, spacing: DS.Spacing.md) {
             ForEach(garments) { garment in
-                ZStack(alignment: .bottomTrailing) {
-                    NavigationLink(value: Route.garment(garment)) {
-                        wardrobeTile(garment)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(accessibilityLabel(for: garment))
-                    Menu {
-                        wardrobeContextMenu(for: garment)
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(String(localized: "photo_tool_item_actions"))
+                WardrobeGridItem(garment: garment, screen: screen, namespace: zoom) {
+                    perform($0, on: garment)
                 }
-                .frame(maxWidth: .infinity)
-                .contextMenu { wardrobeContextMenu(for: garment) }
-                .task(id: garment.imagePath) {
-                    CloudKitImageSyncService.shared.ensureLocalMainImage(for: garment)
-                }
+                .equatable()
             }
         }
         .padding(.horizontal, DS.Spacing.md)
         .padding(.top, DS.Spacing.xs)
         .padding(.bottom, 100)
-    }
-
-    private func accessibilityLabel(for garment: Garment) -> String {
-        var parts = [garment.displayTitle, wardrobeMetaLine(for: garment)]
-        if garment.isCurrentlyUnavailable {
-            parts.append(String(localized: "unavailable_segment_unavailable"))
-        }
-        return parts.joined(separator: ", ")
     }
 
     // MARK: - Micro questions
@@ -516,11 +513,33 @@ struct WardrobeView: View {
         Self.dayKeyFormatter.string(from: currentDate)
     }
 
+    private func showPreparedQuestion() {
+        guard let preparedQuestion, !microQuestionDismissed else { return }
+        microQuestion = preparedQuestion
+        self.preparedQuestion = nil
+    }
+
+    /// An edited item may have answered it.
+    private func forgetQuestion() {
+        microQuestion = nil
+        preparedQuestion = nil
+        questionPreparedOn = nil
+    }
+
+    /// Finding a question ranks looks and reads the wear history on the main thread,
+    /// so it waits until the wardrobe is on screen and nobody is scrolling.
+    private func prepareQuestion() async {
+        guard questionPreparedOn != todayKey else { return }
+        repeat {
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        } while scrollActivity.isActive
+        questionPreparedOn = todayKey
+        preparedQuestion = resolveMicroQuestion()
+    }
+
     /// The single question the wardrobe may ask today, picked in priority order:
     /// sleeve length (it changes what the planner picks), then an occasion the
-    /// user keeps dressing for, then a missing brand. Resolved once per rebuild —
-    /// as computed properties these walked the whole wear history on every body
-    /// evaluation.
+    /// user keeps dressing for, then a missing brand.
     private func resolveMicroQuestion() -> WardrobeMicroQuestion? {
         guard !microQuestionDismissed, microQuestionLastDay != todayKey else { return nil }
 
@@ -533,7 +552,7 @@ struct WardrobeView: View {
             return .sleeve(sleeve)
         }
 
-        let counts = GarmentOccasionProfile.wearCounts(from: wearEvents)
+        let counts = GarmentOccasionProfile.wearCounts(from: fetchWearEvents())
         var best: (garment: Garment, occasion: GarmentOccasion, count: Int)?
         for garment in allGarments where !garment.isCurrentlyUnavailable {
             guard let perOccasion = counts[garment.id] else { continue }
@@ -588,78 +607,31 @@ struct WardrobeView: View {
         }
     }
 
-    @ViewBuilder
-    private func wardrobeContextMenu(for garment: Garment) -> some View {
-        // No "open item" entry: tapping the tile already pushes the item, and
-        // two routes to one screen (push here, sheet there) felt inconsistent.
-        Button {
+    // MARK: - Item actions
+
+    /// Called from items that outlive a redraw of this screen, so it reads the store
+    /// and the state, never `allGarments`.
+    private func perform(_ action: WardrobeItemAction, on garment: Garment) {
+        switch action {
+        case .replaceInPlanner:
             replaceInPlanner(with: garment)
-        } label: {
-            Label(String(localized: "planner_replace_single_item"), systemImage: "arrow.triangle.2.circlepath")
-        }
-
-        if garment.isCurrentlyUnavailable {
-            Button {
-                garment.markAvailable()
-                try? context.save()
-                rebuildVisibleGarments()
-            } label: {
-                Label(String(localized: "planner_mark_available_now"), systemImage: "checkmark.circle")
-            }
-        } else {
-            Menu {
-                Button(String(localized: "planner_unavailable_1d")) {
-                    snoozeGarment(garment, days: 1)
-                }
-                Button(String(localized: "planner_unavailable_2d")) {
-                    snoozeGarment(garment, days: 2)
-                }
-                Button(String(localized: "planner_unavailable_1w")) {
-                    snoozeGarment(garment, days: 7)
-                }
-                Button(String(localized: "wardrobe_snooze_2w")) {
-                    snoozeGarment(garment, days: 14)
-                }
-                Button(String(localized: "wardrobe_snooze_1m")) {
-                    snoozeGarment(garment, days: 30)
-                }
-                Divider()
-                Button(String(localized: "planner_mark_unavailable_now"), role: .destructive) {
-                    garment.markUnavailable()
-                    try? context.save()
-                    rebuildVisibleGarments()
-                }
-            } label: {
-                Label(String(localized: "wardrobe_snooze_menu"), systemImage: "moon.zzz")
-            }
-        }
-
-        Button {} label: {
-            Label(lastWornText(for: garment), systemImage: "clock")
-        }
-        .disabled(true)
-
-        Divider()
-        photoToolButton(.subject, for: garment, title: "photo_tool_select_subject", icon: "person.crop.rectangle")
-        photoToolButton(.findPhoto, for: garment, title: "photo_tool_find_photo", icon: "photo.badge.magnifyingglass")
-        photoToolButton(.polish, for: garment, title: "photo_tool_polish", icon: "face.dashed")
-        Divider()
-
-        Button(role: .destructive) {
+            return
+        case .photo(let tool):
+            path.append(.photo(garment, tool))
+            return
+        case .delete:
             pendingDelete = garment
             showDeleteAlert = true
-        } label: {
-            Label(String(localized: "action_delete"), systemImage: "trash")
+            return
+        case .makeAvailable:
+            garment.markAvailable()
+        case .makeUnavailable(let days):
+            let until = days.flatMap { Calendar.current.date(byAdding: .day, value: $0, to: Date()) }
+            garment.markUnavailable(until: until)
+            DS.haptic(0.4)
         }
-    }
-    
-    private func photoToolButton(_ tool: GarmentPhotoTool, for garment: Garment,
-                                 title: LocalizedStringKey, icon: String) -> some View {
-        Button {
-            path.append(.photo(garment, tool))
-        } label: {
-            Label(title, systemImage: icon)
-        }
+        try? context.save()
+        scheduleRebuildVisibleGarments()
     }
 
     // MARK: - Toolbar
@@ -889,32 +861,26 @@ struct WardrobeView: View {
         return value.isEmpty ? "zzzz" : value
     }
 
-    private func lastWornText(for garment: Garment) -> String {
-        if let date = garment.lastWorn {
-            let days = max(0, Calendar.current.dateComponents([.day], from: date, to: currentDate).day ?? 0)
-            let daysText = String(format: NSLocalizedString("planner_days_ago_format", comment: ""), days)
-            return String(format: NSLocalizedString("planner_last_worn_format", comment: ""), daysText)
-        }
-        return String(localized: "planner_never_worn")
-    }
-
+    /// Only when the day changed: setting it redraws the screen.
     private func refreshCurrentDate() {
-        currentDate = Date()
+        let now = Date()
+        if !Calendar.current.isDate(now, inSameDayAs: currentDate) { currentDate = now }
     }
 
     private func replaceInPlanner(with garment: Garment) {
+        let garments = (try? context.fetch(FetchDescriptor<Garment>())) ?? []
         let today = Calendar.current.startOfDay(for: Date())
         let dates = (0..<3).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: today) }
         let plans = dates.map { DayPlanService.shared.planFor(date: $0, context: context) }
 
         guard let target = plans.first else { return }
-        var targetAssignments = existingAssignments(for: target)
+        var targetAssignments = existingAssignments(for: target, garments: garments)
         let before = targetAssignments
         let targetLocks = existingLockedSlots(for: target, assignments: targetAssignments)
         guard let slot = OutfitSlot.allocationSlot(for: garment, assignments: targetAssignments) else { return }
         var conflicts = slot.conflictingSlots
         if slot == .bottom, let topID = targetAssignments[.top],
-           allGarments.first(where: { $0.id == topID })?.itemType?.isOnePiece == true {
+           garments.first(where: { $0.id == topID })?.itemType?.isOnePiece == true {
             conflicts.insert(.top)
         }
         guard !targetLocks.contains(slot) || targetAssignments[slot] == garment.id,
@@ -923,7 +889,7 @@ struct WardrobeView: View {
 
         // Check all locks before mutating any day, including legacy garment locks.
         for plan in plans {
-            let assignments = existingAssignments(for: plan)
+            let assignments = existingAssignments(for: plan, garments: garments)
             let locked = existingLockedSlots(for: plan, assignments: assignments)
             if assignments.contains(where: { $0.value == garment.id && locked.contains($0.key) }) {
                 return
@@ -932,7 +898,7 @@ struct WardrobeView: View {
 
         // Remove from other days (if present and not locked)
         for plan in plans.dropFirst() {
-            var assignments = existingAssignments(for: plan)
+            var assignments = existingAssignments(for: plan, garments: garments)
             let locked = existingLockedSlots(for: plan, assignments: assignments)
             let matchingSlots = assignments.filter { $0.value == garment.id }.map(\.key)
             if !matchingSlots.isEmpty {
@@ -951,21 +917,21 @@ struct WardrobeView: View {
                 .userSwap, source: .wardrobe, plan: target, lookTime: .day,
                 look: before, result: targetAssignments,
                 profile: CurrentUser.activeProfile(in: context, createIfNeeded: false),
-                garment: { id in allGarments.first { $0.id == id } },
+                garment: { id in garments.first { $0.id == id } },
                 modelContext: context
             )
         }
         try? context.save()
     }
 
-    private func existingAssignments(for plan: DayPlan) -> [OutfitSlot: UUID] {
+    private func existingAssignments(for plan: DayPlan, garments: [Garment]) -> [OutfitSlot: UUID] {
         if !plan.slotAssignments.isEmpty {
             return plan.slotAssignments
         }
         var assignments: [OutfitSlot: UUID] = [:]
         let ids = plan.selectedGarmentIDs
         for id in ids {
-            if let garment = allGarments.first(where: { $0.id == id }) {
+            if let garment = garments.first(where: { $0.id == id }) {
                 guard let slot = OutfitSlot.allocationSlot(for: garment, assignments: assignments) else { continue }
                 if assignments[slot] == nil {
                     assignments[slot] = garment.id
@@ -981,32 +947,6 @@ struct WardrobeView: View {
         })
     }
 
-    private func wardrobeTile(_ garment: Garment) -> some View {
-        let model = WardrobeTileModel(
-            photo: WardrobePhotoLoader.Source(garment),
-            title: garment.displayTitle,
-            metaLine: wardrobeMetaLine(for: garment),
-            isUnavailable: garment.isCurrentlyUnavailable
-        )
-        return WardrobeTileView(model: model)
-            .equatable()
-    }
-
-    private func wardrobeMetaLine(for garment: Garment) -> String {
-        var parts: [String] = []
-        if let season = SeasonSuitability.label(for: garment.seasons) { parts.append(season) }
-        if let fit = garment.fitTag?.title { parts.append(fit) }
-        if let size = garment.sizeOption?.title { parts.append(size) }
-        return parts.isEmpty ? String(localized: "garment_meta_default") : parts.joined(separator: " · ")
-    }
-
-    private func snoozeGarment(_ garment: Garment, days: Int) {
-        let until = Calendar.current.date(byAdding: .day, value: days, to: Date()) ?? Date()
-        garment.markUnavailable(until: until)
-        try? context.save()
-        rebuildVisibleGarments()
-        DS.haptic(0.4)
-    }
 }
 
 /// The one data-completion question the wardrobe may show today.
@@ -1015,42 +955,6 @@ private enum WardrobeMicroQuestion {
     case occasionFit(Garment, GarmentOccasion)
     case brand(Garment)
     case taste(TasteQuestion)
-}
-
-private struct WardrobeTileModel: Equatable {
-    let photo: WardrobePhotoLoader.Source
-    let title: String
-    let metaLine: String
-    let isUnavailable: Bool
-}
-
-private struct WardrobeTileView: View, Equatable {
-    let model: WardrobeTileModel
-
-    static func == (lhs: WardrobeTileView, rhs: WardrobeTileView) -> Bool {
-        lhs.model == rhs.model
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .overlay { WardrobePhoto(source: model.photo, isUnavailable: model.isUnavailable) }
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                Text(model.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2, reservesSpace: true)
-                Text(model.metaLine)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            // Room for the actions button in the corner.
-            .padding(.trailing, 36)
-        }
-        .contentShape(Rectangle())
-    }
 }
 
 // MARK: - SeasonSuitability UI Extensions

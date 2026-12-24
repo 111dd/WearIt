@@ -344,29 +344,8 @@ struct CalendarLookView: View {
         guard let plan else { return nil }
         let looks = looks(for: plan, lookup: lookup)
         guard let look = looks.first(where: { $0.isWorn }) ?? looks.first else { return nil }
-        let pieces = look.items.map { item in
-            CalendarDayLook.Piece(
-                garmentID: item.garment.id,
-                role: monthRole(slot: item.slot, garment: item.garment),
-                imagePath: item.garment.imagePath,
-                thumbnailPath: item.garment.thumbnailPath,
-                icon: item.garment.category.icon,
-                title: item.garment.displayTitle
-            )
-        }
+        let pieces = look.items.map { CalendarDayLook.Piece(slot: $0.slot, garment: $0.garment) }
         return CalendarDayLook(pieces: pieces, isWorn: look.isWorn)
-    }
-
-    private static func monthRole(slot: OutfitSlot, garment: Garment) -> CalendarDayLook.Role {
-        if garment.itemType?.isOnePiece == true { return .onePiece }
-        switch slot {
-        case .top: return .top
-        case .bottom: return .bottom
-        case .shoes: return .shoes
-        case .outer: return .outer
-        case .onePiece: return .onePiece
-        case .accessory, .accessory2, .accessory3, .accessory4, .accessory5, .accessory6: return .accessory
-        }
     }
 
     /// Counts days with a look marked as worn, so it always agrees with the solid looks in the grid.

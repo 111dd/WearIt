@@ -271,6 +271,8 @@ enum AccountDataService {
         json["shopProductURL"] = garment.shopProductURL
         json["purchasedAt"] = garment.purchasedAt.map(iso)
         json["purchaseStore"] = garment.purchaseStore
+        json["purchasePrice"] = garment.purchasePrice
+        json["purchaseCurrency"] = garment.purchaseCurrency
         json["purchaseSource"] = garment.purchaseSourceRaw
         if let receipt { json["purchaseReceipt"] = "photos/\(receipt)" }
         return json

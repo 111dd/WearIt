@@ -24,6 +24,27 @@ struct CalendarDayLook: Equatable {
         let thumbnailPath: String?
         let icon: String
         let title: String
+
+        init(slot: OutfitSlot, garment: Garment) {
+            garmentID = garment.id
+            role = Self.role(slot: slot, garment: garment)
+            imagePath = garment.imagePath
+            thumbnailPath = garment.thumbnailPath
+            icon = garment.category.icon
+            title = garment.displayTitle
+        }
+
+        private static func role(slot: OutfitSlot, garment: Garment) -> Role {
+            if garment.itemType?.isOnePiece == true { return .onePiece }
+            switch slot {
+            case .top: return .top
+            case .bottom: return .bottom
+            case .shoes: return .shoes
+            case .outer: return .outer
+            case .onePiece: return .onePiece
+            case .accessory, .accessory2, .accessory3, .accessory4, .accessory5, .accessory6: return .accessory
+            }
+        }
     }
 
     let pieces: [Piece]
