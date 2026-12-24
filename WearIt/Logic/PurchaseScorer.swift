@@ -50,6 +50,7 @@ enum PurchaseScorer {
         var signalCount = 0
         /// Category-specific, confidence-damped evidence adjusts order after existing gates.
         var searchProfile: ShopSearchProfile? = nil
+        var stylist: StylistRules? = nil
     }
 
     enum Reason: Hashable, Sendable {
@@ -98,7 +99,7 @@ enum PurchaseScorer {
         let quickScore: Double
     }
 
-    private static let deepPoolSize = 70
+    private static let deepPoolSize = 100
 
     private struct ProductEvidence {
         let metrics: Affinity.Metrics
@@ -129,22 +130,26 @@ enum PurchaseScorer {
         let wardrobe = input.garments.filter { !$0.isBlocked && ($0.ownerID == nil || input.profile == nil || $0.ownerID == input.profile?.id) }
         guard !wardrobe.isEmpty, limit > 0 else { return [] }
         let shares = wornTypeShare(wardrobe, wearCounts: input.wearCounts)
-        let affinity = Affinity(taste: input.taste, preferences: input.preferences)
+        let affinity = Affinity(taste: input.taste, preferences: input.preferences, stylist: input.stylist, wardrobe: input.garments)
         let categoryCounts = Dictionary(grouping: wardrobe, by: \.category).mapValues(\.count)
         var usualSizes: [Category: SizeOption] = [:]
         for category in [Category.top, .bottom, .shoes, .outer] {
             usualSizes[category] = input.profile?.sizes[category]
         }
+        let wearsSport = (affinity.styles[.sporty] ?? 0) >= 0.4
         let candidates: [Candidate] = products.compactMap { product in
             guard !Task.isCancelled, product.item.available != false, product.itemType != nil, product.itemType != .other, !isHidden(product.id),
                   (input.department ?? .automatic).includes(product.audience, category: product.category),
-                  fitsUsualSize(product, usualSize: usualSizes[product.category]) else { return nil }
+                  fitsUsualSize(product, usualSize: usualSizes[product.category]),
+                  input.stylist?.avoids(color: product.colors.first, type: product.itemType) != true else { return nil }
             let metrics = evidence?[product.id]?.metrics ?? affinity.metrics(product, typeShares: shares)
+            guard product.isEverydayPiece, wearsSport || !product.isSportsGear else { return nil }
             let need = bestGap(for: product, in: input.gaps)
             let reaction = evidence?[product.id]?.reaction ?? input.feedbackSignals.score(for: product)
             // A new type in a well-established category needs evidence beyond a generic color/style.
             let unfamiliar = metrics.type == 0 && (categoryCounts[product.category] ?? 0) >= 3 && product.category != .accessory
-            let strongExploration = metrics.personal >= 0.55
+            // Everyone owns something black: a new type needs a loved brand or a clear reaction too.
+            let strongExploration = metrics.personal >= 0.55 && metrics.brand >= 0.45
                 && [metrics.color, metrics.brand, metrics.style, metrics.fit, metrics.pattern].filter { $0 >= 0.6 }.count >= 3
             let specificNeed = need.map { $0.suggestion.itemType == product.itemType && $0.kind != .thinRotation && $0.kind != .missingCore } ?? false
             guard !unfamiliar || specificNeed || reaction >= 0.25 || strongExploration else { return nil }
@@ -160,25 +165,32 @@ enum PurchaseScorer {
                     need: need?.priority ?? 0, redundancy: 0)
             return Candidate(product: product, metrics: metrics, need: need, reaction: reaction, quickScore: quick)
         }
-        let sorted = candidates.sorted { $0.quickScore == $1.quickScore ? $0.product.id < $1.product.id : $0.quickScore > $1.quickScore }
+        var sorted = candidates.sorted { $0.quickScore == $1.quickScore ? $0.product.id < $1.product.id : $0.quickScore > $1.quickScore }
+        // The same product in five colors is one idea: keep the color that suits best.
+        var ideas = Set<String>()
+        let held = Set(retainedIDs.prefix(20))
+        sorted = sorted.filter { ideas.insert(idea($0.product)).inserted || held.contains($0.product.id) }
         // Diversify before the expensive cutoff; a dominant type must not consume every slot.
         var shortlist: [Candidate] = []
         var selectedIDs = Set<String>()
         var categories: [Category: Int] = [:]
         var types: [ItemType: Int] = [:]
         var brands: [String: Int] = [:]
+        var tones: [ColorTag: Int] = [:]
         func adjusted(_ candidate: Candidate) -> Double {
             let product = candidate.product
-            return candidate.quickScore - 0.06 * Double(categories[product.category, default: 0])
-                - 0.04 * Double(product.itemType.map { types[$0, default: 0] } ?? 0)
-                - 0.02 * Double(brands[product.item.brand.map(BrandStore.normalizeBrandKey) ?? "", default: 0])
+            return candidate.quickScore - 0.03 * Double(categories[product.category, default: 0])
+                - 0.05 * Double(product.itemType.map { types[$0, default: 0] } ?? 0)
+                - 0.02 * Double(brands[product.brandKey, default: 0])
+                - 0.006 * Double(product.colors.first.map { tones[$0, default: 0] } ?? 0)
         }
         func append(_ candidate: Candidate) {
             guard selectedIDs.insert(candidate.product.id).inserted else { return }
             shortlist.append(candidate)
             categories[candidate.product.category, default: 0] += 1
             if let type = candidate.product.itemType { types[type, default: 0] += 1 }
-            brands[candidate.product.item.brand.map(BrandStore.normalizeBrandKey) ?? "", default: 0] += 1
+            brands[candidate.product.brandKey, default: 0] += 1
+            if let tone = candidate.product.colors.first { tones[tone, default: 0] += 1 }
         }
         func bestIndex(in pool: [Candidate]) -> Int? {
             pool.indices.max {
@@ -230,7 +242,7 @@ enum PurchaseScorer {
             let garment = transientGarment(for: product)
             let hasSuitableLayer = garment.category == .top && current.context.temperatureC < 20
                 && wardrobe.contains { $0.category == .outer && !$0.isCurrentlyUnavailable && weatherFit($0, context: current.context) }
-            let nowFits = !current.hasWeather || weatherFit(garment, context: current.context) || hasSuitableLayer
+            let nowFits = !current.hasWeather && inSeason(garment, on: input.now) || current.hasWeather && weatherFit(garment, context: current.context) || hasSuitableLayer
             let planned = bestPlannedLook(for: garment, plans: plans, state: state, input: input)
             let future = !nowFits && planned == nil && input.includeNextSeasonDeals && isSeasonal(garment, for: nextSeason)
                 && (product.discountPercent ?? 0) >= 30 && candidate.metrics.personal >= 0.45
@@ -241,16 +253,27 @@ enum PurchaseScorer {
             let matches = partnerPools[poolIndex].goodLooks(with: garment, ctx: lookContext, state: state, checkWeather: checkWeather)
             // Neither discounts nor learned positive bias can pass an item without an actual look.
             guard matches.count > 0 || planned != nil else { continue }
-            let usefulness = max(matches.share, planned == nil ? 0 : 1)
+            // How many looks it opens, how good they are, and whether the chosen stylist would agree.
+            let bestLook = (planned?.owned ?? matches.best ?? []) + [garment]
+            let quality = planned.map { ShoppingPartnerPool.score($0.owned + [garment], ctx: $0.context, state: state) } ?? matches.quality
+            let opinion = input.stylist.map {
+                $0.bonus(bestLook, occasion: lookContext.occasionKind, learned: false) + 0.1 * $0.pieceScore(garment)
+            } ?? 0
+            let usefulness = 0.4 * max(matches.share, planned == nil ? 0 : 1) + 0.6 * min(1, max(0, (quality - 0.55) / 0.3))
             let owned = ownedCount(like: product, in: wardrobe)
             let rotationRate = rates[product.category] ?? 0
-            let redundancy = min(0.5, Double(max(0, owned - 1)) * (rotationRate >= 5 ? 0.08 : 0.16)
-                + input.feedbackSignals.recentPurchasePenalty(for: product))
+            // Six black sweaters are a taste, not six reasons against the seventh. Only the same type,
+            // color and brand once more, or something just bought, is really a repeat.
+            let repeats = wardrobe.filter { $0.itemType == product.itemType && !product.brandKey.isEmpty
+                && $0.brand.map(BrandStore.normalizeBrandKey) == product.brandKey
+                && !Set($0.safeColorTags).isDisjoint(with: product.colors) }.count
+            let redundancy = min(0.3, 0.02 * Double(min(owned, 3)) + 0.03 * Double(min(repeats, 2))
+                + 0.5 * input.feedbackSignals.recentPurchasePenalty(for: product))
             let discount = Double(product.discountPercent ?? 0) / 100
             let need = candidate.need?.priority ?? 0
             let prior = 0.42 * candidate.metrics.personal + 0.28 * usefulness + 0.15 * need
                 + 0.08 * (planned == nil ? 0 : 1) - redundancy
-                + 0.12 * candidate.reaction
+                + 0.12 * candidate.reaction + opinion
             // The item must be worth recommending before its price earns any priority.
             guard prior >= 0.27 else { continue }
             let features = featureVector(taste: candidate.metrics.personal, looks: usefulness, need: need,
@@ -270,7 +293,7 @@ enum PurchaseScorer {
             else if let gap = candidate.need { reasons.append(.fillsGap(gap.kind, gap.suggestion.category)) }
             else if rotationRate >= 3 && candidate.metrics.type > 0 { reasons.append(.everydayRotation) }
             if let percent = product.discountPercent { reasons.append(.onSale(percent)) }
-            if let color = product.colors.first(where: { (affinity.colors[$0] ?? 0) >= 0.6 }), candidate.metrics.color >= 0.5 {
+            if let color = product.colors.first(where: { (affinity.ownColors[$0] ?? 0) >= 0.6 }), candidate.metrics.color >= 0.5 {
                 reasons.append(.lovedColor(color))
             }
             if (input.searchProfile?.brandAffinity(for: product) ?? candidate.metrics.brand) >= 0.6,
@@ -296,14 +319,13 @@ enum PurchaseScorer {
         }
         let ordered = picks.sorted { $0.score == $1.score ? $0.id < $1.id : $0.score > $1.score }
         let clothes = ordered.filter { $0.product.category != .accessory }
-        var result = diversified(clothes.filter { $0.intent != .nextSeason }, limit: limit)
+        var result = diversified(clothes.filter { $0.intent != .nextSeason }, limit: limit, wardrobe: wardrobe, colors: affinity.ownColors)
         if input.includeNextSeasonDeals {
             result += clothes.filter { $0.intent == .nextSeason }.prefix(4)
         }
         // Keep eligible held picks and offers available to their own views, even if diversity
         // kept them outside the default selection. The deep pass still caps this pool at 70.
         let selected = Set(result.map(\.id))
-        let held = Set(retainedIDs.prefix(20))
         result += clothes.filter { !selected.contains($0.id) && ($0.product.discountPercent != nil || held.contains($0.id)) }
         diversifyPreviewBottoms(in: &result, alternatives: previewAlternatives, wardrobe: wardrobe)
         let accessories = Array(ordered.filter { $0.product.category == .accessory }.prefix(10))
@@ -318,7 +340,7 @@ enum PurchaseScorer {
     }
 
     private static func productEvidence(_ products: [ShopProduct], input: Input) -> [String: ProductEvidence] {
-        let affinity = Affinity(taste: input.taste, preferences: input.preferences)
+        let affinity = Affinity(taste: input.taste, preferences: input.preferences, stylist: input.stylist, wardrobe: input.garments)
         let shares = wornTypeShare(input.garments, wearCounts: input.wearCounts)
         var result: [String: ProductEvidence] = [:]
         result.reserveCapacity(products.count)
@@ -337,6 +359,12 @@ enum PurchaseScorer {
         }
     }
 
+    /// One product idea, whatever color or size run it is listed under.
+    private static func idea(_ product: ShopProduct) -> String {
+        [product.brandKey.isEmpty ? product.item.store : product.brandKey, ProductFieldMapper.normalize(product.title)]
+            .joined(separator: "|")
+    }
+
     private static func searchBonus(_ product: ShopProduct, profile: ShopSearchProfile?) -> Double {
         guard let profile else { return 0 }
         // These soft bonuses never admit an otherwise ineligible product or exclude a new brand.
@@ -349,13 +377,25 @@ enum PurchaseScorer {
 
     private struct Affinity {
         var colors: [ColorTag: Double]
+        /// Only what the user owns or picked; `colors` also covers their close relatives.
+        var ownColors: [ColorTag: Double] = [:]
         var brands: [String: Double]
         var styles: [StyleTag: Double]
         var fits: [FitTag: Double]
         var patterns: [PatternTag: Double]
         var avoidColors: [ColorTag: Double]
         var avoidBrands: [String: Double]
-        init(taste: TasteAffinityBuilder.Profile, preferences: ShoppingPreferences) {
+        /// Without a stated fit or color the shop simply did not say; that is not a mismatch.
+        private static let unknown = 0.35
+
+        /// Colors the user owns in each type, for types owned three times or more. Black tees say
+        /// nothing about blue jeans, but five pairs of black and gray jeans do.
+        var typeColors: [ItemType: Set<ColorTag>] = [:]
+
+        init(taste: TasteAffinityBuilder.Profile, preferences: ShoppingPreferences, stylist: StylistRules?, wardrobe: [Garment]) {
+            for (type, items) in Dictionary(grouping: wardrobe.filter { $0.itemType != nil }, by: { $0.itemType! }) where items.count >= 3 {
+                typeColors[type] = Set(items.flatMap(\.safeColorTags))
+            }
             colors = taste.colorAffinity; brands = taste.brandAffinity; styles = taste.styleAffinity
             fits = Self.normalized(taste.fitMass); patterns = Self.normalized(taste.patternMass)
             avoidColors = Self.normalized(taste.avoidColorMass); avoidBrands = Self.normalized(taste.avoidBrandMass)
@@ -373,23 +413,62 @@ enum PurchaseScorer {
             if !preferences.preferredStyles.isEmpty {
                 styles = styles.mapValues { $0 * 0.5 }
                 for style in preferences.preferredStyles { styles[style] = 1 }
+            } else if let stylist {
+                // Styles picked for shopping win; otherwise shop in the stylist's direction.
+                for (style, value) in stylist.shoppingStyles { styles[style] = max(styles[style] ?? 0, 0.8 * value) }
             }
+            // Someone who lives in navy and light blue is close to blue, not a stranger to it.
+            let liked = colors
+            ownColors = liked
+            for color in ColorTag.allCases {
+                colors[color] = liked.map { $0.value * Self.likeness($0.key, color) }.max() ?? 0
+            }
+        }
+
+        private static func likeness(_ a: ColorTag, _ b: ColorTag) -> Double {
+            if a == b { return 1 }
+            let x = ColorHarmony.info(a), y = ColorHarmony.info(b)
+            guard !x.isMulticolor, !y.isMulticolor else { return 0 }
+            let light = max(0, 1 - abs(x.lightness - y.lightness) / 60)
+            if let p = x.hue, let q = y.hue {
+                return ColorHarmony.hueDistance(p, q) <= 30 ? 0.65 * light : 0
+            }
+            return x.isNeutral && y.isNeutral ? 0.55 * light : 0
         }
         struct Metrics {
             var color, brand, style, type, fit, pattern, avoid: Double
+            /// 1 when the color is unlike anything the user owns in this type.
+            var strange = 0.0
             var personal: Double {
-                max(0, 0.28 * color + 0.20 * brand + 0.18 * style + 0.16 * type + 0.10 * fit + 0.08 * pattern - 0.3 * avoid)
+                max(0, 0.26 * color + 0.22 * brand + 0.14 * style + 0.22 * type + 0.08 * fit + 0.08 * pattern - 0.3 * avoid - 0.08 * strange)
             }
             var evidence: Int { [color, brand, style, type, fit, pattern].filter { $0 >= 0.35 }.count }
         }
+        /// How close the product's color is to what the user wears in this very type, 0...1.
+        private func colorHabit(_ product: ShopProduct) -> Double {
+            guard let type = product.itemType, let owned = typeColors[type], !product.colors.isEmpty else { return 1 }
+            return Self.mean(product.colors.map { color in owned.map { Self.likeness($0, color) }.max() ?? 0 })
+        }
+        /// A brand typed with a model name after it is still that brand.
+        private func brandLove(_ key: String) -> Double {
+            guard !key.isEmpty else { return 0 }
+            let love = brands[key] ?? 0
+            guard key.count >= 4 else { return love }
+            return brands.reduce(love) { $1.key.count > key.count && $1.key.hasPrefix(key) ? max($0, $1.value) : $0 }
+        }
         func metrics(_ product: ShopProduct, typeShares: [ItemType: Double]) -> Metrics {
-            let brand = product.item.brand.map(BrandStore.normalizeBrandKey) ?? ""
+            let brand = product.brandKey
             let tags = product.styleTags
-            let color = Self.mean(product.colors.map { max(0, (colors[$0] ?? 0) - 0.5 * (avoidColors[$0] ?? 0)) })
-            return Metrics(color: color, brand: max(0, (brands[brand] ?? 0) - 0.5 * (avoidBrands[brand] ?? 0)),
-                style: Self.mean(tags.map { styles[$0] ?? 0 }), type: min(1, (product.itemType.flatMap { typeShares[$0] } ?? 0) * 1.5),
-                fit: product.fit.flatMap { fits[$0] } ?? 0, pattern: product.pattern.flatMap { patterns[$0] } ?? 0,
-                avoid: max(Self.mean(product.colors.map { avoidColors[$0] ?? 0 }), avoidBrands[brand] ?? 0))
+            let habit = colorHabit(product)
+            let color = (0.35 + 0.65 * habit) * (product.colors.isEmpty ? Self.unknown
+                : Self.mean(product.colors.map { max(0, (colors[$0] ?? 0) - 0.5 * (avoidColors[$0] ?? 0)) }))
+            // One brand can fill half a wardrobe; the second and third favorites are still favorites.
+            return Metrics(color: color, brand: max(0, brandLove(brand).squareRoot() - 0.5 * (avoidBrands[brand] ?? 0)),
+                style: Self.mean(tags.map { styles[$0] ?? 0 }), type: product.itemType.flatMap { typeShares[$0] } ?? 0,
+                fit: product.fit.map { fits[$0] ?? 0 } ?? (fits.isEmpty ? 0 : Self.unknown - 0.01),
+                // Shops name a print and leave plain pieces unnamed.
+                pattern: patterns[product.pattern ?? .solid] ?? 0,
+                avoid: max(Self.mean(product.colors.map { avoidColors[$0] ?? 0 }), avoidBrands[brand] ?? 0), strange: 1 - habit)
         }
         static func mean(_ values: [Double]) -> Double { values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count) }
         static func normalized<K: Hashable>(_ mass: [K: Double]) -> [K: Double] {
@@ -415,17 +494,25 @@ enum PurchaseScorer {
         return garment
     }
 
+    /// Types that answer the same wish: whoever lives in sweaters is not a stranger to a cardigan.
+    private static let typeFamilies: [Set<ItemType>] = [[.sweater, .cardigan, .hoodie], [.tshirt, .polo], [.jacket, .coat, .puffer, .raincoat]]
+
+    /// How much a type belongs to the user, 0...1, against the most used type of its category.
+    /// Owning counts as well as wearing: only some wears are ever logged.
     private static func wornTypeShare(_ wardrobe: [Garment], wearCounts: [UUID: Int]) -> [ItemType: Double] {
         var mass: [ItemType: Double] = [:]
-        var totals: [Category: Double] = [:]
         for garment in wardrobe {
             guard let type = garment.itemType else { continue }
-            let value = Double(wearCounts[garment.id] ?? 0) + 0.25
-            mass[type, default: 0] += value; totals[garment.category, default: 0] += value
+            mass[type, default: 0] += Double(wearCounts[garment.id] ?? 0) + 1
         }
         var result: [ItemType: Double] = [:]
         for category in Category.allCases {
-            for type in category.itemTypes where (totals[category] ?? 0) > 0 { result[type] = (mass[type] ?? 0) / totals[category]! }
+            let peak = category.itemTypes.compactMap { mass[$0] }.max() ?? 0
+            for type in category.itemTypes where peak > 0 { result[type] = ((mass[type] ?? 0) / peak).squareRoot() }
+        }
+        for family in typeFamilies {
+            let best = family.compactMap { result[$0] }.max() ?? 0
+            for type in family { result[type] = max(result[type] ?? 0, 0.6 * best) }
         }
         return result
     }
@@ -459,8 +546,8 @@ enum PurchaseScorer {
         let saving = min(1, Double(percent) / 50)
         let fit = min(1, personal / 0.65)
         let use = min(1, max(usefulness, need))
-        let novelty = max(0, 1 - redundancy / 0.5)
-        return 0.16 * saving * fit * use * novelty
+        let novelty = max(0, 1 - redundancy / 0.3)
+        return 0.08 * saving * fit * use * novelty
     }
 
     private static func featureVector(taste: Double, looks: Double, need: Double, discount: Double, redundancy: Double,
@@ -567,6 +654,15 @@ enum PurchaseScorer {
         default: return .winter
         }
     }
+    /// Without a forecast the calendar still knows that December is not the time for slides.
+    private static func inSeason(_ garment: Garment, on date: Date) -> Bool {
+        guard let type = garment.itemType else { return true }
+        switch Calendar.current.component(.month, from: date) {
+        case 11, 12, 1, 2, 3: return ![ItemType.sandals, .slippers, .shorts].contains(type)
+        case 6...9: return ![ItemType.coat, .puffer].contains(type)
+        default: return true
+        }
+    }
     /// Suits the coming season without being an all-year piece.
     private static func isSeasonal(_ garment: Garment, for season: SeasonSuitability) -> Bool {
         let seasons = garment.seasons
@@ -639,29 +735,230 @@ enum PurchaseScorer {
         }
     }
 
-    private static func diversified(_ sorted: [Pick], limit: Int) -> [Pick] {
+    private static func diversified(_ sorted: [Pick], limit: Int, wardrobe: [Garment], colors: [ColorTag: Double]) -> [Pick] {
+        // The rack is mixed like the user's own wardrobe: mostly tops for someone who owns mostly tops.
+        // Repeating a color the user lives in costs little.
+        let clothes = wardrobe.filter { $0.category != .accessory }
+        let shares = Dictionary(grouping: clothes, by: \.category).mapValues { Double($0.count) / Double(max(1, clothes.count)) }
+        func categoryCost(_ category: Category) -> Double { 0.012 * min(4, 0.3 / max(0.05, shares[category] ?? 0)) }
         var remaining = sorted; var result: [Pick] = []; var counts: [String: Int] = [:]
-        while !remaining.isEmpty && result.count < limit {
-            func adjusted(_ pick: Pick) -> Double {
-                pick.score * pow(0.85, Double(counts[pick.product.itemType?.rawValue ?? pick.product.category.rawValue] ?? 0))
+        /// What a pick repeats, and how much each repetition costs it.
+        func traits(_ pick: Pick) -> [(String, Double)] {
+            let type = pick.product.itemType?.rawValue ?? pick.product.category.rawValue
+            var traits = [(type, 0.05), (pick.product.category.rawValue + "*", categoryCost(pick.product.category))]
+            if let tag = pick.product.colors.first {
+                let love = min(1, colors[tag] ?? 0), color = tag.rawValue
+                traits += [(type + color, 0.06 * (1 - 0.6 * love)), (color + "#", 0.025 * (1 - 0.6 * love))]
             }
-            // Variety chooses among similarly useful options; it cannot bury a much better
-            // match or useful deal merely because its clothing type has appeared before.
-            let bestScore = remaining.map(\.score).max() ?? 0
-            let eligible = remaining.indices.filter { remaining[$0].score >= bestScore - 0.1 }
-            guard let index = eligible.max(by: {
-                let left = adjusted(remaining[$0]), right = adjusted(remaining[$1])
-                return left == right ? remaining[$0].id > remaining[$1].id : left < right
+            if !pick.product.brandKey.isEmpty { traits.append((pick.product.brandKey + "@", 0.012)) }
+            return traits
+        }
+        // The first screen should read like a stylist's rack, not like one search result.
+        // A clearly better match still wins: repetition costs points, it is not a quota.
+        var costs = remaining.map(traits)
+        while !remaining.isEmpty && result.count < limit {
+            let adjusted = remaining.indices.map { index in
+                remaining[index].score - costs[index].reduce(0) { $0 + $1.1 * Double(counts[$1.0] ?? 0) }
+            }
+            guard let index = remaining.indices.max(by: {
+                adjusted[$0] == adjusted[$1] ? remaining[$0].id > remaining[$1].id : adjusted[$0] < adjusted[$1]
             }) else { break }
-            let pick = remaining.remove(at: index)
-            counts[pick.product.itemType?.rawValue ?? pick.product.category.rawValue, default: 0] += 1
-            result.append(pick)
+            result.append(remaining.remove(at: index))
+            for (trait, _) in costs.remove(at: index) { counts[trait, default: 0] += 1 }
         }
         return result
     }
 }
 
 // MARK: - Bounded owned-wardrobe look pool
+
+// MARK: - Completing a planned look
+
+extension PurchaseScorer {
+    /// A look from the planner, with the day it is for.
+    struct PlannedLookRequest: Sendable {
+        let garmentIDs: [UUID]
+        let date: Date
+        let isEvening: Bool
+        let ctx: RecoContext
+        let hasWeather: Bool
+    }
+
+    /// One place in a look where something would help, and what could fill it.
+    struct Completion: Identifiable, Sendable {
+        struct Suggestion: Identifiable, Sendable {
+            let pick: Pick
+            /// What the product changes about the look, when there is something to point out.
+            let note: StylistRules.Note?
+            var id: String { pick.id }
+        }
+
+        let slot: OutfitSlot
+        /// The piece it would replace; nil when the place is empty.
+        let replacedID: UUID?
+        /// Something the user already owns that would also lift the look.
+        let ownedID: UUID?
+        let suggestions: [Suggestion]
+        var id: String { slot.rawValue }
+    }
+
+    /// Replacing a piece has to clearly beat the look as it is.
+    private static let replacementGain = 0.04
+    private static let additionGain = 0.005
+    private static let candidatesPerSlot = 40
+
+    /// Tries products on this exact look. A product is offered only when the look gets better
+    /// with it, and better than with anything already in the wardrobe.
+    static func completions(for request: PlannedLookRequest, products: [ShopProduct], input: Input,
+        isHidden: (String) -> Bool, taste: TasteModel?) -> [Completion] {
+        let wardrobe = input.garments.filter { !$0.isBlocked && ($0.ownerID == nil || input.profile == nil || $0.ownerID == input.profile?.id) }
+        let byID = Dictionary(wardrobe.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let owned = request.garmentIDs.compactMap { byID[$0] }
+        guard !owned.isEmpty else { return [] }
+
+        let ctx = request.ctx
+        let now = input.now
+        let scorer = taste.map { model in
+            TasteModel.Scorer(model: model, context: LookDecisionRecorder.context(ctx, weatherKnown: request.hasWeather),
+                isEvening: request.isEvening) { LookDecisionRecorder.snapshot($0, now: now, score: nil) }
+        }
+        func value(_ look: [Garment]) -> Double {
+            ShoppingPartnerPool.score(look, ctx: ctx, state: input.lookState)
+                + (scorer?.bonus(look) ?? 0)
+                + (input.stylist?.bonus(look, occasion: ctx.occasionKind, learned: scorer != nil) ?? 0)
+        }
+        func suits(_ garment: Garment) -> Bool { !request.hasWeather || weatherFit(garment, context: ctx) }
+
+        let base = value(owned)
+        let isComplete = ShoppingPartnerPool.hasCore(owned)
+        let slots = openSlots(in: owned, allowsOuter: ctx.outerLayerPolicy != .suppress)
+
+        // One cheap pass over the catalog, then only the best few per slot are tried on.
+        let shares = wornTypeShare(wardrobe, wearCounts: input.wearCounts)
+        let affinity = Affinity(taste: input.taste, preferences: input.preferences, stylist: input.stylist, wardrobe: input.garments)
+        var candidates: [OutfitSlot: [(product: ShopProduct, garment: Garment, metrics: Affinity.Metrics, reaction: Double, quick: Double)]] = [:]
+        for product in products {
+            guard !Task.isCancelled else { return [] }
+            guard product.item.available != false, let type = product.itemType, type != .other, !isHidden(product.id),
+                  (input.department ?? .automatic).includes(product.audience, category: product.category),
+                  fitsUsualSize(product, usualSize: input.profile?.sizes[product.category]),
+                  input.stylist?.avoids(color: product.colors.first, type: type) != true else { continue }
+            guard product.isEverydayPiece, ctx.occasionKind == .sport || !product.isSportsGear else { continue }
+            let metrics = affinity.metrics(product, typeShares: shares)
+            let reaction = input.feedbackSignals.score(for: product)
+            guard metrics.avoid < 0.8, reaction > -0.6, ownedCount(like: product, in: wardrobe) == 0 else { continue }
+            let garment = transientGarment(for: product)
+            let slot = OutfitSlot.from(garment: garment)
+            guard slots.contains(slot) else { continue }
+            let quick = metrics.personal + 0.15 * reaction + 0.2 * (input.stylist?.pieceScore(garment) ?? 0)
+                - input.feedbackSignals.pricePenalty(for: product)
+            candidates[slot, default: []].append((product, garment, metrics, reaction, quick))
+        }
+
+        var result: [(completion: Completion, isMissing: Bool, gain: Double)] = []
+        for slot in slots {
+            guard !Task.isCancelled else { return [] }
+            let replaced = slot.isAccessory ? nil : owned.first { OutfitSlot.from(garment: $0) == slot }
+            let isCore = slot != .outer && !slot.isAccessory
+            let isMissing = replaced == nil && isCore
+
+            // The wardrobe comes first.
+            var best = base + (isMissing ? -1 : replaced == nil ? additionGain : replacementGain)
+            var ownedID: UUID?
+            for garment in wardrobe where OutfitSlot.from(garment: garment) == slot && !garment.isCurrentlyUnavailable
+                && !request.garmentIDs.contains(garment.id) && suits(garment) {
+                guard replaced == nil || garment.itemType != replaced?.itemType else { continue }
+                let look = ShoppingPartnerPool.retainingCompatible(owned, whenAdding: garment) + [garment]
+                let score = value(look)
+                if score > best { best = score; ownedID = garment.id }
+            }
+
+            var tried: [(suggestion: Completion.Suggestion, order: Double, gain: Double)] = []
+            let shortlist = (candidates[slot] ?? []).sorted {
+                $0.quick == $1.quick ? $0.product.id < $1.product.id : $0.quick > $1.quick
+            }.prefix(candidatesPerSlot)
+            for candidate in shortlist where suits(candidate.garment) {
+                let product = candidate.product
+                // White sneakers for blue sneakers is shopping, not styling.
+                guard replaced == nil || product.itemType != replaced?.itemType else { continue }
+                let retained = ShoppingPartnerPool.retainingCompatible(owned, whenAdding: candidate.garment)
+                let look = retained + [candidate.garment]
+                guard ShoppingPartnerPool.hasCore(look) || !isComplete else { continue }
+                let score = value(look)
+                guard score > best else { continue }
+                let features = featureVector(taste: candidate.metrics.personal, looks: 1, need: isMissing ? 1 : 0,
+                    discount: Double(product.discountPercent ?? 0) / 100, redundancy: 0, product: product,
+                    metrics: candidate.metrics, planned: true, future: false, reaction: candidate.reaction)
+                let pick = Pick(product: product, score: score, wearsPerMonth: nil, looks: 1,
+                    reasons: completionReasons(product, metrics: candidate.metrics, affinity: affinity, input: input),
+                    features: features,
+                    match: Match(taste: min(1, max(0, candidate.metrics.personal + 0.18 * candidate.reaction)),
+                        wardrobe: min(1, max(0, score)),
+                        weather: request.hasWeather ? TemperatureComfort.garmentScore(candidate.garment, context: ctx) : nil,
+                        signals: input.signalCount),
+                    intent: .upcoming,
+                    preview: LookPreview(ownedGarmentIDs: retained.map(\.id), date: request.date, isEvening: request.isEvening))
+                let note = StylistRules.note(for: look, changedFrom: owned, character: input.stylist?.stylist.character)
+                tried.append((Completion.Suggestion(pick: pick, note: note),
+                    score + 0.25 * candidate.metrics.personal + 0.1 * candidate.reaction
+                        + 0.15 * (input.stylist?.pieceScore(candidate.garment) ?? 0)
+                        + searchBonus(product, profile: input.searchProfile)
+                        - input.feedbackSignals.pricePenalty(for: product),
+                    score - base))
+            }
+            // Three real choices, not one product three times.
+            var chosen: [(suggestion: Completion.Suggestion, order: Double, gain: Double)] = []
+            tried.sort { $0.order == $1.order ? $0.suggestion.id < $1.suggestion.id : $0.order > $1.order }
+            while chosen.count < 3 {
+                func standing(_ option: (suggestion: Completion.Suggestion, order: Double, gain: Double)) -> Double? {
+                    let product = option.suggestion.pick.product
+                    let taken = chosen.map(\.suggestion.pick.product)
+                    if taken.contains(where: { $0.itemType == product.itemType && $0.colors.first == product.colors.first }) { return nil }
+                    return option.order
+                        - 0.08 * Double(taken.filter { $0.colors.first == product.colors.first }.count)
+                        - 0.05 * Double(taken.filter { $0.itemType == product.itemType }.count)
+                }
+                let ranked = tried.compactMap { option in standing(option).map { (option, $0) } }
+                guard let next = ranked.max(by: { $0.1 == $1.1 ? $0.0.suggestion.id > $1.0.suggestion.id : $0.1 < $1.1 }) else { break }
+                chosen.append(next.0)
+            }
+            guard !chosen.isEmpty || ownedID != nil else { continue }
+            result.append((Completion(slot: slot, replacedID: replaced?.id, ownedID: ownedID, suggestions: chosen.map(\.suggestion)),
+                isMissing, max(chosen.map(\.gain).max() ?? 0, ownedID == nil ? 0 : best - base)))
+        }
+        return result.sorted {
+            $0.isMissing == $1.isMissing ? $0.gain > $1.gain : $0.isMissing
+        }.prefix(3).map(\.completion)
+    }
+
+    /// Where a look can take something: its own core pieces, a layer when the day allows one,
+    /// and an accessory while there are fewer than three.
+    static func openSlots(in look: [Garment], allowsOuter: Bool) -> [OutfitSlot] {
+        let taken = Set(look.map { OutfitSlot.from(garment: $0) })
+        var slots: [OutfitSlot] = taken.contains(.onePiece) ? [.onePiece, .shoes] : [.top, .bottom, .shoes]
+        if allowsOuter || taken.contains(.outer) { slots.append(.outer) }
+        if look.filter({ $0.category == .accessory }).count < 3 { slots.append(.accessory) }
+        return slots
+    }
+
+    private static func completionReasons(_ product: ShopProduct, metrics: Affinity.Metrics, affinity: Affinity, input: Input) -> [Reason] {
+        var reasons: [Reason] = []
+        if let percent = product.discountPercent { reasons.append(.onSale(percent)) }
+        if let color = product.colors.first(where: { (affinity.ownColors[$0] ?? 0) >= 0.6 }), metrics.color >= 0.5 {
+            reasons.append(.lovedColor(color))
+        }
+        if metrics.brand >= 0.6, let brand = product.item.brand { reasons.append(.lovedBrand(brand)) }
+        if metrics.style >= 0.6 { reasons.append(.fitsStyle) }
+        if product.category != .accessory {
+            if let size = input.profile?.sizes[product.category], product.inStockSizes.contains(size) {
+                reasons.append(.inYourSize(size))
+            } else {
+                reasons.append(.checkSize)
+            }
+        }
+        return reasons
+    }
+}
 
 private struct ShoppingPartnerPool {
     private var bySlot: [OutfitSlot: [Garment]] = [:]
@@ -696,7 +993,7 @@ private struct ShoppingPartnerPool {
         if !values.isEmpty { for category in Category.allCases { baselines[category] = values[values.count / 2] } }
     }
 
-    func goodLooks(with product: Garment, ctx: RecoContext, state: RecoState, checkWeather: Bool) -> (count: Int, share: Double, best: [Garment]?, alternatives: [[Garment]]) {
+    func goodLooks(with product: Garment, ctx: RecoContext, state: RecoState, checkWeather: Bool) -> (count: Int, share: Double, best: [Garment]?, alternatives: [[Garment]], quality: Double) {
         let combos: [[Garment]]
         switch OutfitSlot.from(garment: product) {
         case .onePiece:
@@ -733,9 +1030,12 @@ private struct ShoppingPartnerPool {
             qualifying.append((combo, score))
             if score > bestScore { best = combo; bestScore = score }
         }
-        let alternatives = qualifying.sorted(by: { $0.score > $1.score })
+        let ordered = qualifying.sorted(by: { $0.score > $1.score })
+        let top = ordered.prefix(3).map(\.score)
+        let alternatives = ordered
             .filter { $0.score >= bestScore - 0.06 }.map(\.pieces)
-        return (good, combos.isEmpty ? 0 : Double(good) / Double(combos.count), best, alternatives)
+        return (good, combos.isEmpty ? 0 : Double(good) / Double(combos.count), best, alternatives,
+            top.isEmpty ? 0 : top.reduce(0, +) / Double(top.count))
     }
 
     static func hasCore(_ garments: [Garment]) -> Bool {

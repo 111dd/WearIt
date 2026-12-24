@@ -180,3 +180,44 @@ private struct QuestionChip: View {
         .foregroundStyle(.primary)
     }
 }
+
+/// "Which look is more you?" Two looks from the wardrobe; tap one.
+struct TasteQuestionCard: View {
+    let question: TasteQuestion
+    let onPick: ([Garment]) -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        QuestionCardShell(
+            icon: "sparkles",
+            title: String(localized: "taste_question_title"),
+            onDismiss: onDismiss
+        ) {
+            HStack(alignment: .top, spacing: DS.Spacing.sm) {
+                look(question.first)
+                look(question.second)
+            }
+        }
+        .padding(DS.Spacing.xs)
+        .liquidGlassSurface(cornerRadius: DS.Radius.card, castsShadow: true)
+    }
+
+    private func look(_ garments: [Garment]) -> some View {
+        Button {
+            DS.haptic(0.4)
+            onPick(garments)
+        } label: {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: DS.Spacing.xs) {
+                ForEach(garments) { DSGarmentThumbnail($0, size: .small) }
+            }
+            .padding(DS.Spacing.xs)
+            .frame(maxWidth: .infinity)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(garments.map(\.displayTitle).joined(separator: ", ")))
+        .accessibilityAddTraits(.isButton)
+    }
+}

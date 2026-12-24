@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import UIKit
 import EventKit
+import os
 
 //
 //  SettingsView.swift
@@ -18,6 +19,9 @@ struct SettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var auth: AuthManager
     @EnvironmentObject private var cloudKit: CloudKitSyncMonitor
+    #if DEBUG
+    @State private var tasteReportLines: [String] = []
+    #endif
 
     @Query<UserProfile> private var users: [UserProfile]
     @Query<NotificationPreferences> private var notificationPrefs: [NotificationPreferences]
@@ -192,6 +196,15 @@ struct SettingsView: View {
             Button(String(localized: "profile_reset_learning_confirm"), role: .destructive) {
                 AIRecommender.shared.resetLearning(profileID: activeProfileID, modelContext: context)
                 RecommendationEventStore.removeAll(profileID: activeProfileID, modelContext: context)
+                if let profileID = activeProfileID {
+                    do {
+                        try DecisionLog.shared.remove(profileID: profileID)
+                        try TasteModelStore.shared.reset(profileID: profileID)
+                    } catch {
+                        Logger(subsystem: "com.dordavid.WearIt", category: "TasteModel")
+                            .error("Taste reset failed: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
             }
             Button(String(localized: "action_cancel"), role: .cancel) {}
         } message: {
@@ -838,12 +851,11 @@ struct SettingsView: View {
     private var debugSection: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             DSSectionHeader("Debug", icon: "ladybug")
-            let hitRate = RecommendationHitRate.compute(
-                events: (try? context.fetch(FetchDescriptor<RecommendationEvent>())) ?? []
-            )
-            Text("HIT_RATE_28D=\(hitRate.rate.map { "\(Int(($0 * 100).rounded()))%" } ?? "n/a") worn=\(hitRate.wornLooks)")
-                .font(.caption2.monospaced())
-                .foregroundStyle(.secondary)
+            ForEach(tasteReportLines, id: \.self) { line in
+                Text(line)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+            }
             Button("Re-run Diagnostics") {
                 DebugOutfitDiagnostics.runDiagnostics(context: context, limit: 8)
             }
@@ -862,6 +874,34 @@ struct SettingsView: View {
             }
         }
         .dsCard(padding: DS.Spacing.sm)
+        .task { await loadTasteReport() }
+    }
+
+    private func loadTasteReport() async {
+        let profileID = CurrentUser.activeProfile(in: context, createIfNeeded: false)?.id
+        tasteReportLines = await Task.detached(priority: .utility) {
+            guard let log = try? DecisionLog.shared.snapshot() else { return ["TASTE_LOG unreadable"] }
+            func percent(_ value: Double?) -> String { value.map { "\(Int(($0 * 100).rounded()))%" } ?? "n/a" }
+            func note(_ reliable: Bool) -> String { reliable ? "" : " (too few)" }
+            let decisions = log.decisions
+            let hit = RecommendationHitRate.compute(decisions: decisions, profileID: profileID)
+            let model = TastePredictionTest.choices(decisions, profileID: profileID)
+            let love = TastePredictionTest.choices(decisions, profileID: profileID) { garment, _ in Double(garment.loveScore) }
+            let daily = TastePredictionTest.verdicts(decisions, styleSwipe: false, profileID: profileID)
+            let swipe = TastePredictionTest.verdicts(decisions, styleSwipe: true, profileID: profileID)
+            let entry = profileID.flatMap { TasteModelStore.shared.entry(profileID: $0) }
+            let trial = entry?.trial ?? TasteTrial()
+            return [
+                "TASTE active=\(entry?.isActive == true) examples=\(entry?.model.exampleCount ?? 0) alike=\(entry?.model.neighbors.count ?? 0)",
+                "EXAM taste=\(percent(trial.taste)) current=\(percent(trial.current)) sure_gain=\(percent(trial.certainGain)) q=\(trial.questions)/\(TasteTrial.minimumQuestions) daily=\(trial.dailyQuestions)/\(TasteTrial.minimumDailyQuestions)",
+                "DECISIONS=\(decisions.count) unreadable=\(log.unreadableLines)",
+                "WORN_AS_SUGGESTED_28D=\(percent(hit.rate)) worn=\(hit.wornLooks)",
+                "PICKS model=\(percent(model.ranking)) love=\(percent(love.ranking)) guess=50% n=\(model.answers)\(note(model.isReliable))",
+                "TOP_PICK model=\(percent(model.topPick)) guess=\(percent(model.topPickByChance))",
+                "LOOKS_DAILY=\(percent(daily.separation)) guess=50% liked=\(daily.liked) disliked=\(daily.disliked)\(note(daily.isReliable))",
+                "LOOKS_SWIPE=\(percent(swipe.separation)) guess=50% liked=\(swipe.liked) disliked=\(swipe.disliked)\(note(swipe.isReliable))"
+            ]
+        }.value
     }
     #endif
 

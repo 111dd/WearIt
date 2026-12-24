@@ -1,3 +1,9 @@
 /* Calendar permission prompt */
-"NSCalendarsFullAccessUsageDescription" = "WearIt קורא את היומן כדי להתאים לוקים ליום שלך: אימונים, עבודה, ארוחות ערב, חתונות וערבי חג. האירועים לא יוצאים מהמכשיר.";
-"NSCalendarsUsageDescription" = "WearIt קורא את היומן כדי להתאים לוקים ליום שלך: אימונים, עבודה, ארוחות ערב, חתונות וערבי חג. האירועים לא יוצאים מהמכשיר.";
+"NSCalendarsFullAccessUsageDescription" = "WearIt קורא את היומן כדי להתאים לוקים ליום שלך: אימונים, עבודה, ארוחות ערב, חתונות וערבי חג. רק מיקום של אירוע נשלח, כדי לבדוק את מזג האוויר שם.";
+"NSCalendarsUsageDescription" = "WearIt קורא את היומן כדי להתאים לוקים ליום שלך: אימונים, עבודה, ארוחות ערב, חתונות וערבי חג. רק מיקום של אירוע נשלח, כדי לבדוק את מזג האוויר שם.";
+
+/* Camera, location and photo permission prompts */
+"NSCameraUsageDescription" = "WearIt משתמשת במצלמה כדי לצלם בגדים ולוקים ולסרוק ברקודים ותוויות.";
+"NSLocationWhenInUseUsageDescription" = "WearIt משתמשת במיקום שלך כדי להביא תחזית מקומית ולהמליץ מה ללבוש.";
+"NSPhotoLibraryUsageDescription" = "WearIt צריכה גישה לתמונות כדי להוסיף בגדים ולוקים מהגלריה.";
+"NSPhotoLibraryAddUsageDescription" = "WearIt שומרת תמונת לוק בגלריה כשבוחרים לשמור אותה.";

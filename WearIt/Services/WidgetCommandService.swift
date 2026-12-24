@@ -159,6 +159,8 @@ enum WidgetCommandService {
         let garmentIDs = Array(isEvening ? plan.eveningSlotAssignments.values : plan.slotAssignments.values)
 
         if !alreadyWorn, !garmentIDs.isEmpty {
+            recordDecision(.worn, plan: plan, isEvening: isEvening,
+                           look: isEvening ? plan.eveningSlotAssignments : plan.slotAssignments, context: context)
             if isEvening {
                 plan.applyEveningLookWearStatus(.worn)
             } else {
@@ -189,6 +191,8 @@ enum WidgetCommandService {
         let current = isEvening ? plan.eveningLookWearStatus : plan.resolvedDayLookWearStatus
         // A look already confirmed worn is undone in the planner, not from the widget.
         guard current != .worn, current != .notWorn else { return }
+        recordDecision(.notWorn, plan: plan, isEvening: isEvening,
+                       look: isEvening ? plan.eveningSlotAssignments : plan.slotAssignments, context: context)
         if isEvening {
             plan.applyEveningLookWearStatus(.notWorn)
         } else {
@@ -220,8 +224,27 @@ enum WidgetCommandService {
         guard merged != current,
               choicePreservesStructure(merged, current: current, context: context) else { return }
         plan.setSlotAssignments(assignments, lockedSlots: locked)
+        recordDecision(.choseLook, plan: plan, isEvening: false, look: current, result: merged, context: context)
         try? context.save()
         postDayChanged(day)
+    }
+
+    @MainActor private static func recordDecision(
+        _ kind: LookDecision.Kind,
+        plan: DayPlan,
+        isEvening: Bool,
+        look: [OutfitSlot: UUID],
+        result: [OutfitSlot: UUID]? = nil,
+        context: ModelContext
+    ) {
+        let ids = Array(Set(look.values).union((result ?? [:]).values))
+        let garments = (try? context.fetch(FetchDescriptor<Garment>(predicate: #Predicate { ids.contains($0.id) }))) ?? []
+        LookDecisionRecorder.record(
+            kind, source: .widget, plan: plan, lookTime: isEvening ? .evening : .day, look: look, result: result,
+            profile: CurrentUser.activeProfile(in: context, createIfNeeded: false),
+            garment: { id in garments.first { $0.id == id } },
+            modelContext: context
+        )
     }
 
     /// An option can outlive a wardrobe edit or a newly locked slot. Reject new

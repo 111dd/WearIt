@@ -25,6 +25,8 @@ final class UserProfile {
     var workDressCodeRaw: String?
     /// Optional JSON: explicit shopping choices; nil preserves automatic/legacy resolution.
     var shoppingPreferencesRaw: String?
+    /// Optional JSON: the chosen `Stylist`; nil until the user picks one.
+    var stylistRaw: String?
     /// Usual clothing sizes (`SizeOption` raw values), filled on "My sizes".
     var topSizeRaw: String?
     var bottomSizeRaw: String?

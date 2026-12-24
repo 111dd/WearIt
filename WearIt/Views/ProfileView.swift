@@ -329,6 +329,7 @@ struct ProfileView: View {
             }
 
             VStack(spacing: DS.Spacing.sm) {
+                stylistRow
                 mySizesRow
                 shoppingPreferencesRow
                 savedProductsRow
@@ -337,6 +338,7 @@ struct ProfileView: View {
             styleIdentitySection
             formulasSection
             styleSwipeRow
+            tasteInsightsRow
 
             VStack(alignment: .leading, spacing: DS.Spacing.sm) {
                 DSSectionHeader(String(localized: "stats_title"), icon: "chart.bar")
@@ -543,6 +545,44 @@ struct ProfileView: View {
         }
         .buttonStyle(.plain)
         .contentSurface()
+    }
+
+    @ViewBuilder
+    private var tasteInsightsRow: some View {
+        if let profile = activeProfile {
+            NavigationLink {
+                TasteInsightsView(profileID: profile.id)
+                    .withLocalAppBackdrop()
+            } label: {
+                ProfileActionLabel(
+                    title: String(localized: "taste_title"),
+                    detail: String(localized: "taste_row_detail"),
+                    icon: "brain"
+                )
+            }
+            .buttonStyle(.plain)
+            .contentSurface()
+        }
+    }
+
+    // MARK: - Stylist
+
+    @ViewBuilder
+    private var stylistRow: some View {
+        if let profile = activeProfile {
+            NavigationLink {
+                StylistView(profile: profile)
+                    .withLocalAppBackdrop()
+            } label: {
+                ProfileActionLabel(
+                    title: String(localized: "stylist_title"),
+                    detail: profile.stylist?.character.title ?? String(localized: "stylist_row_empty"),
+                    icon: "person.crop.square"
+                )
+            }
+            .buttonStyle(.plain)
+            .contentSurface()
+        }
     }
 
     // MARK: - My Sizes

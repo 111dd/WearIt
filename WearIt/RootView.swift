@@ -80,6 +80,10 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 handleIncomingSystemAction()
+                // The first training waits for deferred startup; this one is for an app left open for days.
+                if BootstrapCoordinator.didFinishDeferred {
+                    Task { await TasteModelStore.shared.refresh(context: context) }
+                }
             } else if newPhase == .background {
                 ExposureLog.shared.flush()
             }

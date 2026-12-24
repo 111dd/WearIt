@@ -55,6 +55,8 @@ There is no WearIt server and no shared HTTP client. Services call `URLSession` 
 
 ## Main flows
 - Recommend: garments + weather + calendar + history -> `AIRecommender` -> `DayPlan` slots
+- Complete the look: `LookCompletionView` -> `ShopPicksEngine.completions` -> `ShopRankingWorker` -> `PurchaseScorer.completions`
+- Taste: `DecisionLog` -> `TasteModelStore` (train, exam) -> `LookSelection` -> look order in `AIRecommender`
 - Learn: wear, swaps and feedback -> `RecommendationEvent`, `WearEvent`, `RecoState`
 - Widget: app writes a snapshot -> widget queues taps -> `WidgetCommandService`
   applies them when the app becomes active

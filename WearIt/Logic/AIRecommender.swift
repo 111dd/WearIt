@@ -836,6 +836,16 @@ final class AIRecommender {
         let garments: [Garment]
         let score: Double
         let dna: LookDNA
+        /// `score` adjusted by `LookSelection`; decides the order. Kept apart so the
+        /// score that is logged and compared stays the recommender's own.
+        var rank: Double
+
+        init(garments: [Garment], score: Double, dna: LookDNA, adjustment: Double = 0) {
+            self.garments = garments
+            self.score = score
+            self.dna = dna
+            rank = score + adjustment
+        }
     }
 
     /// Optional steering toward (or away from) a look fingerprint, used for
@@ -904,6 +914,13 @@ final class AIRecommender {
         return (score, dna)
     }
 
+    /// The score of a look as it is, for logging what the model thought of it.
+    func currentLookScore(_ garments: [Garment], ctx: RecoContext, modelContext: ModelContext) -> Double {
+        let state = ensureState(context: modelContext, profileID: ctx.profileID)
+        let itemScores = garments.map { combinedScore(g: $0, ctx: ctx, state: state) }
+        return lookScore(garments: garments, itemScores: itemScores, ctx: ctx, state: state).score
+    }
+
     /// Ranks whole looks instead of picking piece by piece: takes the best
     /// `perSlot` candidates for each core slot, scores separates or a one-piece
     /// with shoes, then adds bounded outer / accessory choices.
@@ -917,7 +934,8 @@ final class AIRecommender {
         perSlot: Int = 6,
         limit: Int = 1,
         includeOptionalLayers: Bool = true,
-        target: LookTarget? = nil
+        target: LookTarget? = nil,
+        selection: LookSelection? = nil
     ) -> [ScoredLook] {
         let state = ensureState(context: modelContext, profileID: ctx.profileID)
         var excludeSet = excludedIDs
@@ -946,15 +964,17 @@ final class AIRecommender {
         var candidatesBySlot: [OutfitSlot: [Candidate]] = [:]
         for slot in [OutfitSlot.top, .bottom, .onePiece, .shoes] {
             if slot == lockedSlot || lockedSlot?.conflictingSlots.contains(slot) == true { continue }
-            candidatesBySlot[slot] = rankedSuggestions(
-                from: pool(for: slot.allowedCategories[0]).filter { slot.accepts($0) },
-                k: perSlot,
+            let slotPool = pool(for: slot.allowedCategories[0]).filter { slot.accepts($0) }
+            let ranked = rankedSuggestions(
+                from: slotPool,
+                k: selection == nil ? perSlot : max(perSlot, slotPool.count),
                 ctx: ctx,
                 modelContext: modelContext,
                 excludedIDs: excludeSet,
                 penalizedIDs: penalizedIDs,
                 pairedWith: base.map { $0.garment }
             )
+            candidatesBySlot[slot] = selection.map { Self.widened(ranked, perSlot: perSlot, selection: $0) } ?? ranked
         }
 
         func combinations(for slots: [OutfitSlot]) -> [[Candidate]] {
@@ -1008,9 +1028,13 @@ final class AIRecommender {
                 state: state,
                 target: target
             )
-            return ScoredLook(garments: pieces, score: result.score, dna: result.dna)
+            return ScoredLook(garments: pieces, score: result.score, dna: result.dna,
+                              adjustment: selection?.adjustment(pieces, locked: locked?.id) ?? 0)
         }
-        looks.sort { $0.score > $1.score }
+        looks.sort { $0.rank > $1.rank }
+        if limit == 1, locked == nil, target == nil, let curiosity = selection?.curiosity {
+            Self.moveLeastKnownFirst(&looks, scorer: curiosity)
+        }
 
         // Change two pieces whenever the eligible wardrobe allows it, and rotate
         // bottoms among comparably good alternatives. One variable slot needs one change.
@@ -1025,14 +1049,14 @@ final class AIRecommender {
                     return required > 0 && ids.subtracting(other.garments.map(\.id)).count >= required
                 }
             }
-            guard let bestScore = eligible.first?.score else { break }
+            guard let bestScore = eligible.first?.rank else { break }
             var choice = eligible[0]
             func uses(_ look: ScoredLook) -> Int {
                 look.garments.filter { $0.id != locked?.id }.reduce(0) {
                     $0 + pieceUses[$1.id, default: 0] * ($1.category == .bottom || $1.itemType?.isOnePiece == true ? 2 : 1)
                 }
             }
-            for look in eligible.dropFirst() where look.score >= bestScore - 0.06 {
+            for look in eligible.dropFirst() where look.rank >= bestScore - 0.06 {
                 if uses(look) < uses(choice) { choice = look }
             }
             picked.append(choice)
@@ -1083,9 +1107,9 @@ final class AIRecommender {
                         g.id == candidate.garment.id ? candidate.score : combinedScore(g: g, ctx: ctx, state: state)
                     }
                     let result = lookScore(garments: withCandidate, itemScores: scores, ctx: ctx, state: state, target: target)
-                    if best == nil || result.score > best!.score {
-                        best = ScoredLook(garments: withCandidate, score: result.score, dna: result.dna)
-                    }
+                    let look = ScoredLook(garments: withCandidate, score: result.score, dna: result.dna,
+                                          adjustment: selection?.adjustment(withCandidate, locked: locked?.id) ?? 0)
+                    if best == nil || look.rank > best!.rank { best = look }
                 }
                 // Outer layers are weather-driven: add the best one whenever allowed.
                 // Accessories only when they don't drag the look down.
@@ -1098,6 +1122,50 @@ final class AIRecommender {
             return current
         }
         .filter { !$0.garments.isEmpty }
+    }
+
+    /// The top scores alone keep offering the same few pieces. One place goes to the best
+    /// piece that hasn't been out lately, one to the piece the user's taste likes most and one
+    /// to the piece their stylist would reach for, as long as they are nearly as suitable for the day.
+    private static func widened(
+        _ ranked: [(garment: Garment, score: Double)],
+        perSlot: Int,
+        selection: LookSelection
+    ) -> [(garment: Garment, score: Double)] {
+        guard ranked.count > perSlot, let best = ranked.map(\.score).max() else { return ranked }
+        var result = Array(ranked.prefix(max(1, perSlot - 1)))
+        var rest = ranked.dropFirst(result.count).filter { $0.score >= best - 0.15 }
+        if let rotation = selection.rotation, let index = rest.firstIndex(where: { rotation.isRested($0.garment.id) }) {
+            result.append(rest.remove(at: index))
+        }
+        if let taste = selection.taste,
+           let index = rest.indices.max(by: { taste.pieceUtility(rest[$0].garment) < taste.pieceUtility(rest[$1].garment) }) {
+            result.append(rest.remove(at: index))
+        }
+        if let stylist = selection.stylist {
+            func appeal(_ garment: Garment) -> Double { stylist.pieceScore(garment) - (stylist.avoids(garment) ? 2 : 0) }
+            if let index = rest.indices.max(by: { appeal(rest[$0].garment) < appeal(rest[$1].garment) }) {
+                result.append(rest.remove(at: index))
+            }
+        }
+        for candidate in ranked.dropFirst(max(1, perSlot - 1)) where result.count < perSlot {
+            if !result.contains(where: { $0.garment.id == candidate.garment.id }) { result.append(candidate) }
+        }
+        return result
+    }
+
+    /// `looks` is sorted. Both the order and the plain score must be close to the best look's.
+    private static func moveLeastKnownFirst(_ looks: inout [ScoredLook], scorer: TasteModel.Scorer) {
+        guard let best = looks.first else { return }
+        let close = looks.indices.prefix(40).filter {
+            looks[$0].rank >= best.rank - LookCuriosity.qualityBand && looks[$0].score >= best.score - LookCuriosity.qualityBand
+        }
+        guard close.count > 1 else { return }
+        let unknown = close.map { (index: $0, value: scorer.uncertainty(looks[$0].garments)) }
+        guard let pick = unknown.max(by: { $0.value < $1.value }) else { return }
+        looks.insert(looks.remove(at: pick.index), at: 0)
+        // The picker below starts from the first look; keep it from sliding back to a safer one.
+        looks[0].rank = max(looks[0].rank, best.rank)
     }
 
     // MARK: - Style layer
@@ -1126,7 +1194,8 @@ final class AIRecommender {
         modelContext: ModelContext,
         excludedIDs: Set<UUID> = [],
         penalizedIDs: Set<UUID> = [],
-        locked: Garment? = nil
+        locked: Garment? = nil,
+        selection: LookSelection? = nil
     ) -> [Garment] {
         rankLooks(
             from: garments,
@@ -1134,7 +1203,8 @@ final class AIRecommender {
             modelContext: modelContext,
             excludedIDs: excludedIDs,
             penalizedIDs: penalizedIDs,
-            locked: locked
+            locked: locked,
+            selection: selection
         ).first?.garments ?? (locked.map { [$0] } ?? [])
     }
 

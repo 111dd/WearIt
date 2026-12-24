@@ -28,7 +28,8 @@ final class ShopPersonalSelection: ObservableObject {
     }
 
     private static func key(profileID: UUID?) -> String {
-        "shop.personalSelection.v1." + (profileID?.uuidString ?? "local")
+        // Raised when the ranking changes so much that held picks no longer represent it.
+        "shop.personalSelection.v3." + (profileID?.uuidString ?? "local")
     }
 
     private static func relevancePreferences(_ preferences: ShoppingPreferences) -> ShoppingPreferences {

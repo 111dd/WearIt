@@ -17,6 +17,7 @@ struct EditProfileView: View {
     @State private var phone = ""
     @State private var hasBirthday = false
     @State private var birthday = Calendar.current.date(byAdding: .year, value: -25, to: Date()) ?? Date()
+    @State private var department = ShopDepartment.automatic
     @State private var didLoad = false
 
     private var normalizedUsername: String { UsernameRules.normalize(username) }
@@ -67,6 +68,15 @@ struct EditProfileView: View {
                     Text(String(localized: "edit_profile_public_section"))
                 } footer: {
                     Text(String(localized: "edit_profile_public_footer"))
+                }
+
+                Section {
+                    Picker(String(localized: "stylist_department_label"), selection: $department) {
+                        Text(String(localized: "my_sizes_not_set")).tag(ShopDepartment.automatic)
+                        ForEach([ShopDepartment.women, .men, .all]) { Text($0.stylistTitle).tag($0) }
+                    }
+                } footer: {
+                    Text(String(localized: "stylist_department_detail"))
                 }
 
                 Section {
@@ -124,6 +134,7 @@ struct EditProfileView: View {
         bio = profile.bio ?? ""
         email = profile.email ?? ""
         phone = profile.phone ?? ""
+        department = profile.shoppingPreferences.department
         if let saved = profile.birthday {
             hasBirthday = true
             birthday = saved
@@ -137,6 +148,7 @@ struct EditProfileView: View {
         profile.bio = nilIfEmpty(bio)
         profile.email = nilIfEmpty(email)
         profile.phone = nilIfEmpty(phone)
+        if department != profile.shoppingPreferences.department { profile.shoppingPreferences.department = department }
         profile.birthday = hasBirthday ? Calendar.current.startOfDay(for: birthday) : nil
         try? context.save()
         DS.haptic(0.4)

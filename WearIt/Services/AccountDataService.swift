@@ -26,6 +26,12 @@ enum AccountDataService {
         } catch {
             logger.error("Exposure log deletion failed: \(error.localizedDescription, privacy: .public)")
         }
+        do {
+            try DecisionLog.shared.reset()
+            try TasteModelStore.shared.reset()
+        } catch {
+            logger.error("Decision log deletion failed: \(error.localizedDescription, privacy: .public)")
+        }
         ShopRankingCoordinator.shared.reset()
         ShopFeedbackStore.shared.reset()
         ShopImpressionLog.shared.reset()
@@ -102,6 +108,8 @@ enum AccountDataService {
         ) as? [String: Any] ?? [:]
         let exposureRecords = exposureMetadata.removeValue(forKey: "records") ?? []
         exposureMetadata.removeValue(forKey: "provenance") // Internal bounded bookkeeping; records carry resolved origins.
+        let decisionSnapshot = try DecisionLog.shared.snapshot()
+        let lookDecisions = try JSONSerialization.jsonObject(with: exposureEncoder.encode(decisionSnapshot.decisions))
         let unattributedWidgetFeedback = try JSONSerialization.jsonObject(
             with: exposureEncoder.encode(WidgetCommandService.unattributedFeedbackForExport())
         )
@@ -148,7 +156,7 @@ enum AccountDataService {
         }
 
         let payload: [String: Any] = [
-            "schemaVersion": 3,
+            "schemaVersion": 4,
             "exportedAt": iso(Date()),
             "timeZoneIdentifier": TimeZone.current.identifier,
             "app": "WearIt",
@@ -161,6 +169,8 @@ enum AccountDataService {
             "recommendationEvents": recommendationEvents.map(recommendationEventJSON),
             "lookExposures": exposureRecords,
             "lookExposureMetadata": exposureMetadata,
+            "lookDecisions": lookDecisions,
+            "lookDecisionsUnreadable": decisionSnapshot.unreadableLines,
             "unattributedWidgetFeedback": unattributedWidgetFeedback,
             "lookPosts": posts.map { lookPostJSON($0, photo: postPhotoNames[$0.id]) }
         ]
@@ -206,6 +216,9 @@ enum AccountDataService {
         json["workDressCode"] = profile.workDressCodeRaw
         if let raw = profile.shoppingPreferencesRaw, let data = raw.data(using: .utf8) {
             json["shoppingPreferences"] = try? JSONSerialization.jsonObject(with: data)
+        }
+        if let raw = profile.stylistRaw {
+            json["stylist"] = try? JSONSerialization.jsonObject(with: Data(raw.utf8))
         }
         json["topSize"] = profile.topSizeRaw
         json["bottomSize"] = profile.bottomSizeRaw

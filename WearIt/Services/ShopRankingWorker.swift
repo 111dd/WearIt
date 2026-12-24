@@ -27,6 +27,7 @@ actor ShopRankingWorker {
         let comfort: GarmentWeatherHistory
         let hidden: Set<String>
         let now: Date
+        var stylist: Stylist? = nil
         var retainedIDs: [String] = []
         var storeIDs: Set<String> = []
     }
@@ -57,6 +58,27 @@ actor ShopRankingWorker {
             }
         }
         let preparation = signposter.beginInterval("preparation", id: signposter.makeSignpostID())
+        let input = Self.input(request)
+        signposter.endInterval("preparation", preparation)
+        guard !Task.isCancelled else { return Result() }
+        let ranking = signposter.beginInterval("ranking", id: signposter.makeSignpostID())
+        defer { signposter.endInterval("ranking", ranking) }
+        let result = PurchaseScorer.rankAndMatch(request.products, input: input, isHidden: { request.hidden.contains($0) },
+            limit: 70, retainedIDs: request.retainedIDs, storeIDs: request.storeIDs)
+        guard !Task.isCancelled else { return Result() }
+        let value = Result(picks: result.picks, matches: result.matches, searchProfile: input.searchProfile)
+        cachedKey = request.key; cached = value; cachedAt = Date()
+        return value
+    }
+
+    /// Tries the catalog on one planned look. Asked for by hand, so nothing is cached.
+    func complete(_ look: PurchaseScorer.PlannedLookRequest, _ request: Request, taste: TasteModel?) -> [PurchaseScorer.Completion] {
+        guard !Task.isCancelled else { return [] }
+        return PurchaseScorer.completions(for: look, products: request.products, input: Self.input(request),
+            isHidden: { request.hidden.contains($0) }, taste: taste)
+    }
+
+    private static func input(_ request: Request) -> PurchaseScorer.Input {
         let wardrobe = request.garments.filter {
             !$0.blocked && ($0.ownerID == nil || $0.ownerID == request.profile?.id)
         }.map { $0.makeGarment() }
@@ -82,22 +104,13 @@ actor ShopRankingWorker {
         state.lookWeights = request.lookWeights
         state.lookBias = request.lookBias
         state.lookInteractionCount = request.lookInteractions
-        let input = PurchaseScorer.Input(garments: wardrobe, wearCounts: wear.counts,
+        return PurchaseScorer.Input(garments: wardrobe, wearCounts: wear.counts,
             taste: taste, gaps: gaps, profile: request.profile, model: request.model, lookState: state,
             now: request.now, forecasts: request.forecasts, upcomingPlans: request.plans,
             includeNextSeasonDeals: request.includeNextSeason, feedbackSignals: request.feedback,
             preferences: request.preferences, department: request.department, comfort: request.comfort,
-            signalCount: wear.days + request.model.interactions, searchProfile: searchProfile)
-        signposter.endInterval("preparation", preparation)
-        guard !Task.isCancelled else { return Result() }
-        let ranking = signposter.beginInterval("ranking", id: signposter.makeSignpostID())
-        defer { signposter.endInterval("ranking", ranking) }
-        let result = PurchaseScorer.rankAndMatch(request.products, input: input, isHidden: { request.hidden.contains($0) },
-            limit: 70, retainedIDs: request.retainedIDs, storeIDs: request.storeIDs)
-        guard !Task.isCancelled else { return Result() }
-        let value = Result(picks: result.picks, matches: result.matches, searchProfile: searchProfile)
-        cachedKey = request.key; cached = value; cachedAt = Date()
-        return value
+            signalCount: wear.days + request.model.interactions, searchProfile: searchProfile,
+            stylist: request.stylist.map { StylistRules(stylist: $0, department: request.department ?? .automatic) })
     }
 
     struct WearValue: Sendable {

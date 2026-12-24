@@ -4,7 +4,7 @@ import Testing
 
 struct LookReasonBuilderTests {
 
-    private func garment(_ category: Category, _ itemType: ItemType? = nil, warmth: Int = 3) -> Garment {
+    private func garment(_ category: WearIt.Category, _ itemType: ItemType? = nil, warmth: Int = 3) -> Garment {
         let g = Garment()
         g.category = category
         g.itemType = itemType

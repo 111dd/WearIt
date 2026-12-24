@@ -57,6 +57,7 @@ enum ShopPicksEngine {
         hash.combine(contentSignature)
         hash.combine(profile?.id)
         hash.combine(preferences)
+        hash.combine(profile?.stylist)
         hash.combine(retainedIDs)
         if !storeIDs.isEmpty { hash.combine(storeIDs) }
         hash.combine(state.lookWeights)
@@ -68,35 +69,64 @@ enum ShopPicksEngine {
         let key = hash.finalize()
 
         return await ShopRankingCoordinator.shared.result(key: key) {
-            // Canonical value order lets Shopping and Stats reuse the same result.
-            let ordered = wardrobe.sorted { $0.id.uuidString < $1.id.uuidString }
-            let sizes = Dictionary(uniqueKeysWithValues: [Category.top, .bottom, .shoes, .outer].compactMap { category in
-                MySizesView.usualSize(for: category, profile: profile, garments: ordered).map { (category, $0) }
-            })
-            let profileValue = profile.map { PurchaseScorer.Profile(id: $0.id, warmthSensitivity: $0.warmthSensitivity,
-                rainTolerance: $0.rainTolerance, sizes: sizes) }
-            let resolution = ShoppingPreferences.resolvedDepartment(profile: profile, garments: ordered,
-                feedback: feedback, products: products)
-            let recommendations = recommendationEvents.sorted {
-                $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt > $1.createdAt
-            }
-            return ShopRankingWorker.Request(key: key, products: products,
-                garments: ordered.map { ShopRankingWorker.GarmentValue($0) },
-                wearEvents: wearEvents.sorted {
-                    $0.date == $1.date ? $0.id.uuidString < $1.id.uuidString : $0.date > $1.date
-                }.map { ShopRankingWorker.WearValue($0) },
-                recommendationEvents: recommendations.map { ShopRankingWorker.RecommendationValue($0) },
-                searchItems: ordered.map { ShopSearchProfile.OwnedItem($0) },
-                searchFeedback: searchFeedback(feedback),
-                profile: profileValue, model: feedback.state.model,
-                lookWeights: state.lookWeights, lookBias: state.lookBias, lookInteractions: state.lookInteractionCount,
-                forecasts: forecasts, plans: planSnapshots(upcomingPlans, forecasts: forecasts, profileID: profile?.id, now: now),
-                includeNextSeason: includeNextSeasonDeals, feedback: feedback.signals, preferences: preferences,
-                department: preferences.department == .automatic ? resolution.department : preferences.department,
-                comfort: GarmentWeatherHistory(events: recommendations, garments: ordered, profileID: profile?.id),
-                hidden: Set(feedback.state.actions.keys.filter { feedback.isHidden($0, now: now) }).union(ordered.compactMap(\.shopProductID)),
-                now: now, retainedIDs: retainedIDs, storeIDs: storeIDs)
+            request(key: key, products: products, wardrobe: wardrobe, wearEvents: wearEvents,
+                recommendationEvents: recommendationEvents, forecasts: forecasts, profile: profile, feedback: feedback,
+                state: state, upcomingPlans: upcomingPlans, includeNextSeasonDeals: includeNextSeasonDeals,
+                retainedIDs: retainedIDs, storeIDs: storeIDs, now: now)
         }
+    }
+
+    /// Products that would complete or lift one planned look.
+    static func completions(
+        for look: PurchaseScorer.PlannedLookRequest, products: [ShopProduct], garments: [Garment], wearEvents: [WearEvent],
+        recommendationEvents: [RecommendationEvent], forecasts: [DayForecast], profile: UserProfile?,
+        feedback: ShopFeedbackStore, context: ModelContext
+    ) async -> [PurchaseScorer.Completion] {
+        let state = AIRecommender.shared.ensureState(context: context, profileID: profile?.id)
+        let taste = TasteModelStore.shared.entry(profileID: profile?.id).flatMap { $0.isActive ? $0.model : nil }
+        let request = request(key: 0, products: products, wardrobe: personalWardrobe(garments, profile: profile),
+            wearEvents: wearEvents, recommendationEvents: recommendationEvents, forecasts: forecasts, profile: profile,
+            feedback: feedback, state: state, upcomingPlans: [], includeNextSeasonDeals: false,
+            retainedIDs: [], storeIDs: [], now: Date())
+        return await ShopRankingWorker.shared.complete(look, request, taste: taste)
+    }
+
+    /// Snapshots live models into values the background worker can use.
+    private static func request(
+        key: Int, products: [ShopProduct], wardrobe: [Garment], wearEvents: [WearEvent],
+        recommendationEvents: [RecommendationEvent], forecasts: [DayForecast], profile: UserProfile?,
+        feedback: ShopFeedbackStore, state: RecoState, upcomingPlans: [DayPlan], includeNextSeasonDeals: Bool,
+        retainedIDs: [String], storeIDs: Set<String>, now: Date
+    ) -> ShopRankingWorker.Request {
+        let preferences = profile?.shoppingPreferences ?? ShoppingPreferences()
+        // Canonical value order lets Shopping and Stats reuse the same result.
+        let ordered = wardrobe.sorted { $0.id.uuidString < $1.id.uuidString }
+        let sizes = Dictionary(uniqueKeysWithValues: [Category.top, .bottom, .shoes, .outer].compactMap { category in
+            MySizesView.usualSize(for: category, profile: profile, garments: ordered).map { (category, $0) }
+        })
+        let profileValue = profile.map { PurchaseScorer.Profile(id: $0.id, warmthSensitivity: $0.warmthSensitivity,
+            rainTolerance: $0.rainTolerance, sizes: sizes) }
+        let resolution = ShoppingPreferences.resolvedDepartment(profile: profile, garments: ordered,
+            feedback: feedback, products: products)
+        let recommendations = recommendationEvents.sorted {
+            $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt > $1.createdAt
+        }
+        return ShopRankingWorker.Request(key: key, products: products,
+            garments: ordered.map { ShopRankingWorker.GarmentValue($0) },
+            wearEvents: wearEvents.sorted {
+                $0.date == $1.date ? $0.id.uuidString < $1.id.uuidString : $0.date > $1.date
+            }.map { ShopRankingWorker.WearValue($0) },
+            recommendationEvents: recommendations.map { ShopRankingWorker.RecommendationValue($0) },
+            searchItems: ordered.map { ShopSearchProfile.OwnedItem($0) },
+            searchFeedback: searchFeedback(feedback),
+            profile: profileValue, model: feedback.state.model,
+            lookWeights: state.lookWeights, lookBias: state.lookBias, lookInteractions: state.lookInteractionCount,
+            forecasts: forecasts, plans: planSnapshots(upcomingPlans, forecasts: forecasts, profileID: profile?.id, now: now),
+            includeNextSeason: includeNextSeasonDeals, feedback: feedback.signals, preferences: preferences,
+            department: preferences.department == .automatic ? resolution.department : preferences.department,
+            comfort: GarmentWeatherHistory(events: recommendations, garments: ordered, profileID: profile?.id),
+            hidden: Set(feedback.state.actions.keys.filter { feedback.isHidden($0, now: now) }).union(ordered.compactMap(\.shopProductID)),
+            now: now, stylist: profile?.stylist, retainedIDs: retainedIDs, storeIDs: storeIDs)
     }
 
     private static func searchFeedback(_ feedback: ShopFeedbackStore) -> [ShopSearchProfile.FeedbackItem] {
@@ -166,8 +196,15 @@ enum ShopPicksEngine {
         for category in Category.allCases {
             let buckets = Dictionary(grouping: matching.filter { $0.category == category }) {
                 ($0.itemType?.rawValue ?? "") + "|" + ($0.item.brand ?? "")
+            }.mapValues { bucket in
+                // Closest to the user's wardrobe first; without an estimate the catalog order stays.
+                bucket.enumerated().sorted {
+                    let left = matches[$0.element.id]?.percent ?? 0, right = matches[$1.element.id]?.percent ?? 0
+                    return left == right ? $0.offset < $1.offset : left > right
+                }.map(\.element)
             }
-            let keys = buckets.keys.sorted()
+            let best = buckets.mapValues { $0.first.flatMap { matches[$0.id]?.percent } ?? 0 }
+            let keys = buckets.keys.sorted { best[$0]! == best[$1]! ? $0 < $1 : best[$0]! > best[$1]! }
             let maximum = buckets.values.map(\.count).max() ?? 0
             var items: [ShopProduct] = []
             for row in 0..<maximum {
@@ -247,6 +284,32 @@ enum ShopPicksEngine {
         guard let wears = pick.wearsPerMonth, wears >= 0.5 else { return nil }
         let rounded = max(1, Int(wears.rounded()))
         return String(format: NSLocalizedString("shop_wears_per_month_format", comment: ""), rounded)
+    }
+
+    /// What a screen may compare on every redraw: counts and revisions only. The full `signature`
+    /// reads every garment, wear and plan, so it is computed once inside the rebuild instead.
+    static func trigger(
+        catalogRevision: Int, garments: [Garment], wearEvents: [WearEvent], recommendationEvents: [RecommendationEvent],
+        forecasts: [DayForecast], profile: UserProfile?, plans: [DayPlan], feedback: ShopFeedbackStore,
+        includeNextSeasonDeals: Bool, storeIDs: Set<String> = [], selection: Int, generation: Int, isActive: Bool
+    ) -> Int {
+        var hash = Hasher()
+        hash.combine(catalogRevision)
+        hash.combine(garments.count)
+        hash.combine(wearEvents.count); hash.combine(wearEvents.first?.id)
+        hash.combine(recommendationEvents.count); hash.combine(recommendationEvents.first?.id)
+        for forecast in forecasts { hash.combine(forecast.date); hash.combine(forecast.temperatureC) }
+        hash.combine(profile?.id)
+        hash.combine(profile?.shoppingPreferencesRaw)
+        hash.combine(profile?.stylistRaw)
+        for plan in plans { hash.combine(plan.id); hash.combine(plan.updatedAt) }
+        hash.combine(feedback.revision)
+        hash.combine(includeNextSeasonDeals)
+        hash.combine(storeIDs)
+        hash.combine(selection)
+        hash.combine(generation)
+        hash.combine(isActive)
+        return hash.finalize()
     }
 
     /// Observe values the ranking consumes: edits and same-sized catalog refreshes matter too.
@@ -347,6 +410,7 @@ enum ShopPicksEngine {
             hash.combine(user.rainTolerance)
             hash.combine(user.workDressCodeRaw)
             hash.combine(user.shoppingPreferencesRaw)
+            hash.combine(user.stylistRaw)
         }
         for plan in plans.sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
             hash.combine(plan.id)
@@ -420,6 +484,8 @@ struct ShopPicksView: View {
     @State private var rankedStoreIDs: Set<String> = []
     @State private var productDetails: PurchaseScorer.Pick?
     @State private var refreshGeneration = 0
+    /// The inputs the shown picks were ranked from; the same inputs are not ranked twice.
+    @State private var rankedSignature: Int?
     @State private var matches: [String: PurchaseScorer.Match] = [:]
     @State private var matchRevision = 0
     @State private var isRanking = false
@@ -500,8 +566,7 @@ struct ShopPicksView: View {
     }
 
     private var availableStores: [ShopStoreOption] {
-        var names: [String: String] = [:]
-        for product in catalog.products { names[product.item.store] = product.storeName }
+        var names = catalog.storeNames
         // A bookmark can outlive its product in the current catalog.
         for product in savedProducts where names[product.item.store] == nil {
             names[product.item.store] = product.storeName
@@ -581,7 +646,7 @@ struct ShopPicksView: View {
     }
 
     private var savedProducts: [ShopProduct] {
-        let current = Dictionary(catalog.products.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let current = catalog.productsByID
         return feedback.savedIDs.compactMap { id in
             guard !feedback.isHidden(id) else { return nil }
             if let product = current[id] { return product }
@@ -630,7 +695,7 @@ struct ShopPicksView: View {
                 preferencesMenu
             }
         }
-        .sheet(item: $shoppingPreferencesProfile) { profile in
+        .sheet(item: $shoppingPreferencesProfile, onDismiss: { refreshGeneration += 1 }) { profile in
             ShoppingPreferencesView(profile: profile)
         }
         .sheet(item: $productDetails) { pick in
@@ -677,7 +742,7 @@ struct ShopPicksView: View {
                 filters: $browseFilters, stores: availableStores)
         }
         .task {
-            await catalog.refreshIfNeeded()
+            await catalog.refreshIfNeeded(department: profile?.shoppingPreferences.department ?? .automatic)
             ShopPurchaseImporter.shared.restoreKnownPurchases(garments: garments, profileID: profile?.id,
                 feedback: feedback, products: catalog.products, context: context)
         }
@@ -686,8 +751,11 @@ struct ShopPicksView: View {
             guard !Task.isCancelled else { return }
             await rebuildBrowse()
         }
-        .task(id: "\(rankingSignature)|\(refreshGeneration)|\(scenePhase)") {
-            try? await Task.sleep(for: .milliseconds(250))
+        // Items edited on another tab are picked up when the screen comes back.
+        .onAppear { refreshGeneration += 1 }
+        .task(id: rankingTrigger) {
+            // Wait for a burst of changes to settle, but never before the first picks.
+            if !picks.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
             guard !Task.isCancelled, scenePhase == .active else { return }
             await rebuild()
         }
@@ -704,6 +772,7 @@ struct ShopPicksView: View {
             }
         }
         .onChange(of: profile?.id) { _, _ in
+            rankedSignature = nil
             picks = []; personalPicks = []; matches = [:]; browsedPicks = []; purchaseNotice = nil; productDetails = nil
             rankedStoreIDs = []
             browsePreferences = ShoppingPreferences(); browseResultKey = nil; hasInitializedBrowsePreferences = false
@@ -1083,6 +1152,7 @@ struct ShopPicksView: View {
 
     @MainActor private func rebuild() async {
         let signature = rankingSignature
+        guard signature != rankedSignature || picks.isEmpty else { isRanking = false; return }
         let profileID = profile?.id
         let storeIDs = personalFilters.storeIDs
         isRanking = true
@@ -1110,13 +1180,28 @@ struct ShopPicksView: View {
         rankedStoreIDs = storeIDs
         let owned = Set(ShopPicksEngine.personalWardrobe(garments, profile: profile).compactMap(\.shopProductID))
         // Temporary store filters must not release or replace the held For You slots.
-        if storeIDs.isEmpty {
+        if storeIDs.isEmpty, catalog.isPartial {
+            // The first files alone must not fill the places For You holds for weeks.
+            personalPicks = Array(picks.filter { $0.product.category != .accessory && $0.intent != .nextSeason }
+                .prefix(ShopPersonalSelection.limit))
+        } else if storeIDs.isEmpty {
             personalPicks = ShopPersonalSelection.select(from: picks, profileID: profileID,
                 preferences: profile?.shoppingPreferences ?? ShoppingPreferences(),
                 isOwned: { feedback.has(.bought, $0) || owned.contains($0) })
         }
         matches = result.matches
         matchRevision += 1
+        // Filling the held places changes the selection itself; that is not a reason to rank again.
+        rankedSignature = rankingSignature
+    }
+
+    private var rankingTrigger: Int {
+        ShopPicksEngine.trigger(
+            catalogRevision: catalog.revision, garments: garments, wearEvents: wearEvents,
+            recommendationEvents: recommendationEvents, forecasts: weather.forecasts, profile: profile,
+            plans: upcomingPlans, feedback: feedback, includeNextSeasonDeals: includeNextSeasonDeals,
+            storeIDs: personalFilters.storeIDs,
+            selection: personalSelection.revision, generation: refreshGeneration, isActive: scenePhase == .active)
     }
 
     private var rankingSignature: Int {
@@ -1137,7 +1222,7 @@ struct ShopPicksView: View {
     }
 
     private func storeName(for item: ShopCatalogItem) -> String {
-        catalog.products.first { $0.item.store == item.store }?.storeName ?? item.store
+        catalog.storeNames[item.store] ?? item.store
     }
 }
 
@@ -1840,6 +1925,8 @@ struct ShopPicksSection: View {
     @AppStorage("shop.includeNextSeasonDeals") private var includeNextSeasonDeals = false
     @State private var picks: [PurchaseScorer.Pick] = []
     @State private var refreshGeneration = 0
+    /// The inputs the shown picks were ranked from; the same inputs are not ranked twice.
+    @State private var rankedSignature: Int?
 
     init(garments: [Garment]) {
         self.garments = garments
@@ -1892,10 +1979,13 @@ struct ShopPicksSection: View {
             }
         }
         .task {
-            await catalog.refreshIfNeeded()
+            await catalog.refreshIfNeeded(department: profile?.shoppingPreferences.department ?? .automatic)
         }
-        .task(id: "\(rankingSignature)|\(refreshGeneration)|\(scenePhase)") {
-            try? await Task.sleep(for: .milliseconds(250))
+        // Items edited on another tab are picked up when the screen comes back.
+        .onAppear { refreshGeneration += 1 }
+        .task(id: rankingTrigger) {
+            // Wait for a burst of changes to settle, but never before the first picks.
+            if !picks.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
             guard !Task.isCancelled, scenePhase == .active else { return }
             await rebuild()
         }
@@ -1958,6 +2048,7 @@ struct ShopPicksSection: View {
 
     @MainActor private func rebuild() async {
         let signature = rankingSignature
+        guard signature != rankedSignature || picks.isEmpty else { return }
         let result = await ShopPicksEngine.picks(
             products: catalog.products,
             garments: garments,
@@ -1977,9 +2068,23 @@ struct ShopPicksSection: View {
             return
         }
         let owned = Set(ShopPicksEngine.personalWardrobe(garments, profile: profile).compactMap(\.shopProductID))
+        guard !catalog.isPartial else {
+            picks = Array(result.picks.filter { !feedback.isHidden($0.id) && $0.product.category != .accessory }.prefix(3))
+            rankedSignature = rankingSignature
+            return
+        }
         picks = Array(ShopPersonalSelection.select(from: result.picks.filter { !feedback.isHidden($0.id) },
             profileID: profile?.id, preferences: profile?.shoppingPreferences ?? ShoppingPreferences(),
             isOwned: { feedback.has(.bought, $0) || owned.contains($0) }).prefix(3))
+        rankedSignature = rankingSignature
+    }
+
+    private var rankingTrigger: Int {
+        ShopPicksEngine.trigger(
+            catalogRevision: catalog.revision, garments: garments, wearEvents: wearEvents,
+            recommendationEvents: recommendationEvents, forecasts: weather.forecasts, profile: profile,
+            plans: upcomingPlans, feedback: feedback, includeNextSeasonDeals: includeNextSeasonDeals,
+            selection: personalSelection.revision, generation: refreshGeneration, isActive: scenePhase == .active)
     }
 
     private var rankingSignature: Int {

@@ -72,6 +72,8 @@ struct OnboardingView: View {
     @State private var username = ""
     @State private var workDressCode: WorkDressCode?
     @State private var warmth: Warmth = .average
+    @State private var department: ShopDepartment?
+    @State private var stylistCharacter: Stylist.Character?
     @State private var didPrefill = false
     @State private var showPrivacyPolicy = false
     @State private var locationState: PermissionState = .notAsked
@@ -196,6 +198,32 @@ struct OnboardingView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.accentColor)
                 }
+            }
+            .dsCard()
+
+            VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+                Text(String(localized: "stylist_department_question"))
+                    .font(.subheadline.weight(.semibold))
+                HStack(spacing: DS.Spacing.sm) {
+                    ForEach([(ShopDepartment.women, "figure.stand.dress"), (.men, "figure.stand"), (.all, "hanger")], id: \.0) { option, icon in
+                        choiceChip(title: option.stylistTitle, icon: icon, isSelected: department == option) {
+                            department = department == option ? nil : option
+                        }
+                    }
+                }
+                Text(String(localized: "onboarding_stylist_label"))
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.top, DS.Spacing.xs)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: DS.Spacing.sm) {
+                    ForEach(Stylist.Character.allCases) { character in
+                        choiceChip(title: character.title, icon: character.icon, isSelected: stylistCharacter == character) {
+                            stylistCharacter = stylistCharacter == character ? nil : character
+                        }
+                    }
+                }
+                Text(String(localized: "onboarding_stylist_detail"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .dsCard()
 
@@ -508,6 +536,9 @@ struct OnboardingView: View {
         username = profile.username ?? ""
         workDressCode = profile.workDressCode
         warmth = Warmth(rawValue: profile.warmthSensitivity) ?? .average
+        let saved = profile.shoppingPreferences.department
+        department = saved == .automatic ? nil : saved
+        stylistCharacter = profile.stylist?.character
     }
 
     private func saveAnswers() {
@@ -527,6 +558,16 @@ struct OnboardingView: View {
                     userInfo: ["replanWorkDays": true]
                 )
             }
+        }
+        if let department, department != profile.shoppingPreferences.department {
+            profile.shoppingPreferences.department = department
+        }
+        if let stylistCharacter, stylistCharacter != profile.stylist?.character {
+            // Replayed from Settings: keep the tuning, change the character.
+            var stylist = profile.stylist ?? Stylist(character: stylistCharacter)
+            stylist.character = stylistCharacter
+            if stylist.accent == stylistCharacter { stylist.accent = nil }
+            profile.stylist = stylist
         }
         // Keep a finer value from Settings when the user didn't move off "about average".
         if warmth != .average || Warmth(rawValue: profile.warmthSensitivity) != nil {

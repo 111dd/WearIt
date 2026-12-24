@@ -20,6 +20,10 @@ enum LookReasonBuilder {
         case occasion(CalendarOccasionKind)
         /// Follows what the user usually wears for this occasion (learned).
         case habit(CalendarOccasionKind)
+        /// What the chosen stylist would point out.
+        case stylist(Stylist.Character, StylistRules.Note)
+        /// Something the taste model is sure the user likes, once it guides the looks.
+        case taste(TasteInsight)
         /// Includes a garment the user marked as a favorite.
         case favorite(garmentID: UUID)
         /// Brings back a piece that has not been worn for a while.
@@ -58,6 +62,8 @@ enum LookReasonBuilder {
         var now = Date()
         /// Set when this look was scored on the forecast at a tagged place.
         var placeName: String? = nil
+        var taste: TasteInsight? = nil
+        var stylist: StylistRules? = nil
     }
 
     static let rotationDays = 14
@@ -104,6 +110,12 @@ enum LookReasonBuilder {
             result.append(.occasion(input.occasion))
         }
 
+        let stylistNote = input.stylist.flatMap { $0.note(for: garments) }
+        if let stylist = input.stylist, let stylistNote {
+            result.append(.stylist(stylist.stylist.character, stylistNote))
+        }
+        if let taste = input.taste { result.append(.taste(taste)) }
+
         if let favorite = garments.first(where: \.isFavorite) {
             result.append(.favorite(garmentID: favorite.id))
         }
@@ -124,6 +136,8 @@ enum LookReasonBuilder {
 
         let dna = LookDNA(garments: garments)
         switch dna.scheme {
+        // The stylist already said it.
+        case .neutralPlusPop where stylistNote == .statement, .tonal where stylistNote == .tonal: break
         case .neutralPlusPop, .tonal, .analogous:
             result.append(.palette(dna.scheme))
         case .complementary where dna.priorScore >= 0.6:
@@ -131,7 +145,7 @@ enum LookReasonBuilder {
         default:
             break
         }
-        if dna.silhouette == .balanced {
+        if dna.silhouette == .balanced, stylistNote != .balance {
             result.append(.balancedProportions)
         }
 
