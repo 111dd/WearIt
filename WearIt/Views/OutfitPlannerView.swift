@@ -877,7 +877,8 @@ struct OutfitPlannerView: View {
             isSelected: selectedDayIndex == dayIndex,
             welcomeLine: dayIndex == 0 ? plannerWelcomeLine : nil,
             isConfirmed: isConfirmed(dayIndex),
-            forecastKey: forecastKey(for: state.forecast),
+            forecastKey: state.forecast == nil && weather.isForecastUnavailable
+                ? "unavailable" : forecastKey(for: state.forecast),
             assignedSignature: assignedGarmentSignature(for: dayIndex),
             availableSignature: availableGarmentsSignature,
             aiExplanation: isDetailsExpanded(dayIndex) ? aiExplanationText(for: dayIndex) : nil,
@@ -1255,6 +1256,10 @@ struct OutfitPlannerView: View {
                 }
                 if let forecast = forecastForLook(dayIndex: dayIndex, isEvening: false) {
                     dayWeatherLine(forecast, placeName: dressedPlaceName(for: dayIndex, isEvening: false))
+                } else if weather.isForecastUnavailable {
+                    Label(String(localized: "weather_forecast_unavailable"), systemImage: "icloud.slash")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
                 if let event = dayEventLine(for: dayIndex) {
                     dayEventLabel(event, dayIndex: dayIndex)
@@ -6389,8 +6394,8 @@ struct OutfitPlannerView: View {
                 }
 
                 if !selectedSeasons.isEmpty {
-                    let season = garment.seasonSuitability ?? .allSeason
-                    if season != .allSeason && !selectedSeasons.contains(season) { return false }
+                    let seasons = garment.seasons
+                    if !seasons.isEmpty && seasons.isDisjoint(with: selectedSeasons) { return false }
                 }
 
                 if !selectedColors.isEmpty {
@@ -6498,7 +6503,7 @@ struct OutfitPlannerView: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: DS.Spacing.xs) {
-                        ForEach(SeasonSuitability.allCases, id: \.self) { season in
+                        ForEach(SeasonSuitability.concrete, id: \.self) { season in
                             DSChip(season.shortTitle, isSelected: selectedSeasons.contains(season)) {
                                 if selectedSeasons.contains(season) {
                                     selectedSeasons.remove(season)

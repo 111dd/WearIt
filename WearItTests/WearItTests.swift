@@ -971,6 +971,48 @@ struct WearItTests {
         #expect(!applied.contains(ItemTypeDefaults.FieldKey.formality))
     }
 
+    @Test func automaticSeasonLabelWidensByWarmth() {
+        let garment = Garment()
+        garment.seasonSuitability = .summer
+        garment.warmth = 2
+        // A label the user set is taken as-is.
+        #expect(garment.seasons == [.summer])
+
+        garment.markEnriched([ItemTypeDefaults.FieldKey.season])
+        #expect(garment.seasons == [.summer, .transitional])
+        garment.warmth = 1
+        #expect(garment.seasons == [.summer])
+        garment.itemType = .tshirt
+        #expect(garment.seasons == [.summer, .transitional])
+        garment.itemType = .tank
+        #expect(garment.seasons == [.summer])
+
+        garment.seasonSuitability = .winter
+        garment.warmth = 4
+        #expect(garment.seasons == [.transitional, .winter])
+
+        garment.seasonSuitability = .allSeason
+        #expect(garment.seasons == Set(SeasonSuitability.concrete))
+    }
+
+    @Test func explicitSeasonsWinAndKeepALegacyLabel() {
+        let garment = Garment()
+        garment.warmth = 5
+        garment.markEnriched([ItemTypeDefaults.FieldKey.season])
+
+        garment.seasons = [.summer, .transitional]
+        #expect(garment.seasons == [.summer, .transitional])
+        #expect(garment.seasonsRaw == ["summer", "transitional"])
+        #expect(garment.seasonSuitability == .allSeason) // older builds must not hide it
+
+        garment.seasons = [.winter]
+        #expect(garment.seasonSuitability == .winter)
+
+        garment.seasons = []
+        #expect(garment.seasonsRaw == nil)
+        #expect(garment.seasonSuitability == nil)
+    }
+
     @Test func itemTypeDefaultsRespectUserEditedFields() {
         let garment = Garment()
         garment.category = .top
@@ -1067,6 +1109,13 @@ struct WearItTests {
         // "L" inside ordinary words must not be read as a size.
         let result = LabelScanService.parse(lines: ["LAVAGE EN MACHINE INTERDIT DELICATE CYCLE ONLY"])
         #expect(result.size == nil)
+    }
+
+    @Test func openMeteoHourlyTimesUseThePlaceTimeZone() throws {
+        let dates = WeatherService.hourlyDates(["2026-12-24T14:00", "bad"], timeZoneID: "Asia/Jerusalem")
+        #expect(dates.count == 2)
+        #expect(dates[0] == ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z"))
+        #expect(dates[1] == nil)
     }
 
 }

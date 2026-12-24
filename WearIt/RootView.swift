@@ -38,6 +38,7 @@ struct RootView: View {
             Tab(LocalizedStringKey("tab_shopping"), systemImage: "bag", value: AppTab.shopping) {
                 NavigationStack {
                     ShopPicksView(isRoot: true)
+                        .environment(\.exposureSurfaceActive, selected == .shopping && !showSignInSheet)
                         .withLocalAppBackdrop()
                 }
             }

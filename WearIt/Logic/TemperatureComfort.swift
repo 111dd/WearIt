@@ -145,6 +145,11 @@ enum TemperatureComfort {
     }
 
     /// Soft season match when the garment has an explicit season tag.
+    /// A garment tagged for several seasons scores by its best-matching one.
+    static func seasonMatch(seasons: Set<SeasonSuitability>, temperatureC: Double) -> Double {
+        seasons.map { seasonMatch(season: $0, temperatureC: temperatureC) }.max() ?? 0
+    }
+
     static func seasonMatch(season: SeasonSuitability?, temperatureC: Double) -> Double {
         guard let season else { return 0 }
         let range = season.defaultTempRange

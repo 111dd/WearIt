@@ -85,7 +85,13 @@ struct AddGarmentView: View {
     @State private var patternTag: PatternTag? = nil
     @State private var fitTag: FitTag? = nil
     @State private var sizeOption: SizeOption? = nil
+    /// Label from the type defaults; the chips show it widened by warmth.
     @State private var seasonSuitability: SeasonSuitability? = nil
+    /// The user's own season choice; nil until they touch the chips.
+    @State private var manualSeasons: Set<SeasonSuitability>? = nil
+    private var displayedSeasons: Set<SeasonSuitability> {
+        manualSeasons ?? seasonSuitability.map { SeasonSuitability.automatic(label: $0, warmth: warmth, itemType: itemType) } ?? []
+    }
     @State private var minTempC: Double? = nil
     @State private var maxTempC: Double? = nil
     @State private var warmth = 3
@@ -1550,19 +1556,19 @@ struct AddGarmentView: View {
     private var seasonSection: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             DSSectionHeader(String(localized: "garment_season"), icon: "leaf")
-            SeasonSelector(selectedSeason: Binding(
-                get: { seasonSuitability },
+            SeasonSelector(selectedSeasons: Binding(
+                get: { displayedSeasons },
                 set: {
-                    seasonSuitability = $0
+                    manualSeasons = $0
                     userEditedFields.insert(ItemTypeDefaults.FieldKey.season)
                 }
             ))
-            if seasonSuitability != nil {
+            if !displayedSeasons.isEmpty {
                 DisclosureGroup(String(localized: "garment_temperature_range")) {
                     TemperatureRangeSlider(
                         minTemp: $minTempC,
                         maxTemp: $maxTempC,
-                        defaultRange: seasonSuitability?.defaultTempRange ?? (10, 25)
+                        defaultRange: SeasonSuitability.tempRange(for: displayedSeasons) ?? (10, 25)
                     )
                 }
                 .font(.subheadline)
@@ -2414,6 +2420,9 @@ struct AddGarmentView: View {
         if selectedCategory == .top, let sleeveLength {
             garment.sleeveLength = sleeveLength
         }
+        // An explicit season choice is stored as-is; otherwise the label stays
+        // enrichment-owned and `Garment.seasons` derives the set from warmth.
+        if let manualSeasons { garment.seasons = manualSeasons }
         garment.additionalImagePaths = extraPaths.isEmpty ? nil : extraPaths
 
         if !scannedMaterials.isEmpty {
@@ -2494,6 +2503,7 @@ struct AddGarmentView: View {
         fitTag = nil
         sizeOption = nil
         seasonSuitability = nil
+        manualSeasons = nil
         minTempC = nil
         maxTempC = nil
         warmth = 3

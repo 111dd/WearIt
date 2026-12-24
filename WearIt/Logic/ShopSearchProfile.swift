@@ -39,11 +39,14 @@ struct ShopSearchProfile: Sendable {
         let item: ShopCatalogItem
         let kind: ShopFeedbackKind
         let date: Date
+        /// Set only for a dismissal the user explained.
+        let dismissReason: ShopDismissReason?
 
-        init(item: ShopCatalogItem, kind: ShopFeedbackKind, date: Date) {
+        init(item: ShopCatalogItem, kind: ShopFeedbackKind, date: Date, dismissReason: ShopDismissReason? = nil) {
             self.item = item
             self.kind = kind
             self.date = date
+            self.dismissReason = dismissReason
         }
     }
 
@@ -140,18 +143,23 @@ struct ShopSearchProfile: Sendable {
             case .opened: positive = 0.04 * decay; negative = 0
             case .dismissed: positive = 0; negative = 0.18 * decay
             }
+            // An explained dismissal counts only against what the user named.
+            let reason: ShopDismissReason? = observation.kind == .dismissed ? observation.dismissReason : nil
+            let brandNegative: Double = (reason == nil || reason == .brand) ? negative : 0
+            let styleNegative: Double = (reason == nil || reason == .style) ? negative : 0
+            let typeNegative: Double = (reason == nil || reason == .type) ? negative : 0
             if let rawBrand = product.item.brand, let brand = nonempty(BrandStore.normalizeBrandKey(rawBrand)) {
-                add(brand, category: product.category, identity: identity, positive: positive, negative: negative, to: &brands)
+                add(brand, category: product.category, identity: identity, positive: positive, negative: brandNegative, to: &brands)
             }
             // Default style tags describe the type, not an observed style choice.
             let explicit = Set(ProductFieldMapper.mapStyles([raw.title, raw.description, raw.categoryPath]
                 .compactMap { $0 }.joined(separator: " ")))
             for style in explicit {
                 add(style, category: product.category, identity: identity, positive: positive / Double(explicit.count),
-                    negative: negative / Double(explicit.count), to: &styles)
+                    negative: styleNegative / Double(explicit.count), to: &styles)
             }
             if let type = product.itemType, type != .other {
-                add(type, category: product.category, identity: identity, positive: positive, negative: negative, to: &types)
+                add(type, category: product.category, identity: identity, positive: positive, negative: typeNegative, to: &types)
             }
         }
 

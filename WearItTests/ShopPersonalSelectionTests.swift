@@ -56,4 +56,27 @@ struct ShopPersonalSelectionTests {
         #expect(stillHeld.slots == ["a"])
         #expect(stillHeld.missingSince == ["a": 100])
     }
+
+    @Test func restingPickFreesItsSlotAndCannotTakeOne() {
+        let result = ShopPersonalSelection.updatedSlots(["a", "b"], missingSince: [:],
+            candidateIDs: ["a", "b", "c"], ownedIDs: [], now: 0, restingIDs: ["a"])
+        #expect(result.slots == ["c", "b"])
+
+        let noOtherCandidate = ShopPersonalSelection.updatedSlots(["a"], missingSince: [:],
+            candidateIDs: ["a"], ownedIDs: [], now: 0, restingIDs: ["a"])
+        #expect(noOtherCandidate.slots == [nil])
+    }
+
+    @Test func pickIsStaleAfterFiveSeenDaysWithoutAReaction() {
+        #expect(!ShopImpressionLog.isStale(seenDays: [1, 2, 3, 4], lastReactionDay: nil, today: 10))
+        #expect(ShopImpressionLog.isStale(seenDays: [1, 2, 3, 4, 5], lastReactionDay: nil, today: 10))
+        // Today does not count: the pick is replaced between visits, not while it is on screen.
+        #expect(!ShopImpressionLog.isStale(seenDays: [6, 7, 8, 9, 10], lastReactionDay: nil, today: 10))
+        // An open or a save starts the count again.
+        #expect(!ShopImpressionLog.isStale(seenDays: [1, 2, 3, 4, 5, 6], lastReactionDay: 3, today: 10))
+        #expect(ShopImpressionLog.isStale(seenDays: [1, 2, 3, 4, 5, 6, 7, 8], lastReactionDay: 3, today: 10))
+        // Days outside the window are forgotten.
+        #expect(!ShopImpressionLog.isStale(seenDays: [1, 2, 3, 4, 5], lastReactionDay: nil,
+            today: 5 + ShopImpressionLog.windowDays))
+    }
 }

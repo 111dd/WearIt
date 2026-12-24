@@ -459,10 +459,9 @@ final class AIRecommender {
                 }
             }
 
-            if let s1 = g.seasonSuitability, let s2 = other.seasonSuitability {
-                if s1 == s2 || s1 == .allSeason || s2 == .allSeason {
-                    sim += 0.1
-                }
+            let s1 = g.seasons, s2 = other.seasons
+            if !s1.isEmpty, !s2.isEmpty, !s1.isDisjoint(with: s2) {
+                sim += 0.1
             }
 
             if !styles.isEmpty, let otherStyles = other.styleTags {
@@ -514,7 +513,7 @@ final class AIRecommender {
 
         // Soft season prior when tagged
         let seasonScore = TemperatureComfort.seasonMatch(
-            season: g.seasonSuitability,
+            seasons: g.seasons,
             temperatureC: ctx.temperatureC
         )
         if seasonScore > 0 {

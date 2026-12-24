@@ -227,6 +227,60 @@ enum SeasonSuitability: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Multi-season sets
+
+extension SeasonSuitability {
+    /// The three real seasons, hot → cold. A garment holds any subset of these;
+    /// `.allSeason` only survives as the legacy single-value shorthand for all three.
+    static let concrete: [SeasonSuitability] = [.summer, .transitional, .winter]
+
+    /// A legacy single label as a set of real seasons.
+    var expanded: Set<SeasonSuitability> {
+        self == .allSeason ? Set(Self.concrete) : [self]
+    }
+
+    /// Seasons for a garment whose label was filled automatically (type defaults / AI):
+    /// the label widened by warmth, so a light-but-not-bare piece also covers spring/fall
+    /// and a warm-but-not-heavy one also covers it from the cold side.
+    static func automatic(label: SeasonSuitability, warmth: Int, itemType: ItemType? = nil) -> Set<SeasonSuitability> {
+        var result = label.expanded
+        // Warmth 1 tops that are worn well into spring and fall, unlike tanks or shorts.
+        if let itemType, [ItemType.tshirt, .polo].contains(itemType), result.contains(.summer) {
+            result.insert(.transitional)
+        }
+        switch warmth {
+        case ...1: result.insert(.summer)
+        case 2: result.formUnion([.summer, .transitional])
+        case 3: result.insert(.transitional)
+        case 4: result.formUnion([.transitional, .winter])
+        default: result.insert(.winter)
+        }
+        // Seasons are a contiguous hot → cold band.
+        if result.contains(.summer), result.contains(.winter) { result.insert(.transitional) }
+        return result
+    }
+
+    /// Best single value for the legacy field (older app versions, AI label).
+    /// Two seasons map to `.allSeason` so an older build never hides the garment.
+    static func legacyLabel(for seasons: Set<SeasonSuitability>) -> SeasonSuitability? {
+        let real = seasons.subtracting([.allSeason])
+        switch real.count {
+        case 0: return seasons.isEmpty ? nil : .allSeason
+        case 1: return real.first
+        default: return .allSeason
+        }
+    }
+
+    /// Default comfort band covering every selected season.
+    static func tempRange(for seasons: Set<SeasonSuitability>) -> (min: Double, max: Double)? {
+        let real = concrete.filter(seasons.contains)
+        guard !real.isEmpty else { return nil }
+        if real.count == concrete.count { return SeasonSuitability.allSeason.defaultTempRange }
+        let ranges = real.map(\.defaultTempRange)
+        return (ranges.map(\.min).min() ?? 10, ranges.map(\.max).max() ?? 25)
+    }
+}
+
 // MARK: - Material Tag (Optional)
 
 enum MaterialTag: String, Codable, CaseIterable, Identifiable {

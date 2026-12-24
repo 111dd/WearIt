@@ -73,7 +73,9 @@ enum GarmentEnrichmentService {
             newlyEnriched.append(Key.formality)
         }
         if let season = result.season, canWrite(Key.season, isGenericValue: garment.seasonSuitability == nil) {
+            // The model gives one label; `Garment.seasons` widens it by warmth.
             garment.seasonSuitability = season
+            garment.seasonsRaw = nil
             newlyEnriched.append(Key.season)
         }
         if !result.styleTags.isEmpty,

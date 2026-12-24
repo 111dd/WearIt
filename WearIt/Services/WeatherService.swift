@@ -20,8 +20,7 @@ enum WeatherService {
         let now = Date()
         let horizon = now.addingTimeInterval(Double(h) * 3600)
 
-        // פורמט ISO8601 פעם אחת (יעיל ובטוח)
-        let times: [Date] = decoded.hourly.time.compactMap { iso.date(from: $0) }
+        let times = hourlyDates(decoded.hourly.time, timeZoneID: decoded.timezone)
 
         var temps: [Double] = []
         var rainFlags: [Bool] = []
@@ -33,8 +32,7 @@ enum WeatherService {
                         decoded.hourly.precipitation_probability.count)
 
         for i in 0..<count {
-            let t = times[i]
-            guard t >= now && t <= horizon else { continue }
+            guard let t = times[i], t >= now && t <= horizon else { continue }
 
             let temp = decoded.hourly.temperature_2m[i]
             let code = decoded.hourly.weathercode[i]
@@ -86,17 +84,22 @@ enum WeatherService {
         }
     }
 
-    // ISO8601 formatter אחד לשימוש פנימי
-    private static let iso: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds] // תומך בשני הסגנונות
-        return f
-    }()
+    /// With `timezone=auto`, Open-Meteo sends local times like "2026-12-24T14:00": no seconds
+    /// and no offset, so ISO8601DateFormatter rejects them. The result keeps the input's indices.
+    static func hourlyDates(_ times: [String], timeZoneID: String) -> [Date?] {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: timeZoneID) ?? .current
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        return times.map { formatter.date(from: $0) }
+    }
 }
 
 // MARK: - API Models
 
 private struct OpenMeteoResponse: Decodable {
+    let timezone: String
     let current_weather: CurrentWeather?
     let hourly: Hourly
 

@@ -209,72 +209,27 @@ final class WeatherKitProvider: WeatherProvider {
     }
 }
 
-// MARK: - Mock Weather Provider (Fallback)
+// MARK: - Open-Meteo Provider (Fallback)
 
-final class MockWeatherProvider: WeatherProvider {
-    
-    /// Generate mock forecasts based on current season
+final class OpenMeteoProvider: WeatherProvider {
     func forecastNext3Days(for location: CLLocation) async throws -> [DayForecast] {
-        let calendar = Calendar.current
-        let today = Date()
-        
-        // Base temperature on season (Northern Hemisphere approximation)
-        let month = calendar.component(.month, from: today)
-        let seasonBase = seasonalBaseTemp(month: month)
-        
-        var forecasts: [DayForecast] = []
-        
-        for dayOffset in 0..<3 {
-            guard let date = calendar.date(byAdding: .day, value: dayOffset, to: today) else { continue }
-            
-            // Add some variance per day
-            let variance = Double.random(in: -3...3)
-            let temp = seasonBase + variance
-            let high = temp + Double.random(in: 2...5)
-            let low = temp - Double.random(in: 3...6)
-            
-            // Rain probability varies
-            let rainProb = Double.random(in: 0...0.6)
-            
-            // Determine condition based on rain and season
-            let condition = determineCondition(rainProb: rainProb, temp: temp)
-            
-            forecasts.append(DayForecast(
-                date: date,
-                temperatureC: temp.rounded(),
-                highTempC: high.rounded(),
-                lowTempC: low.rounded(),
-                rainProbability: rainProb,
-                condition: condition
-            ))
-        }
-        
-        return forecasts
+        let days = await OpenMeteoPlaceForecast.fetch(for: location)
+        guard !days.isEmpty else { throw URLError(.badServerResponse) }
+        return days
     }
-    
-    private func seasonalBaseTemp(month: Int) -> Double {
-        switch month {
+}
+
+// MARK: - Seasonal Assumption
+
+/// What planning assumes when there is no forecast. Never show it as weather.
+enum SeasonalTemperature {
+    /// Northern Hemisphere approximation.
+    static func typicalC(on date: Date) -> Double {
+        switch Calendar(identifier: .gregorian).component(.month, from: date) {
         case 12, 1, 2: return 8   // Winter
         case 3, 4, 5: return 16   // Spring
         case 6, 7, 8: return 28   // Summer
-        case 9, 10, 11: return 18 // Fall
-        default: return 20
-        }
-    }
-    
-    private func determineCondition(rainProb: Double, temp: Double) -> WeatherCondition {
-        if temp < 0 && rainProb > 0.3 {
-            return .snow
-        } else if rainProb > 0.6 {
-            return .storm
-        } else if rainProb > 0.3 {
-            return .rain
-        } else if rainProb > 0.15 {
-            return .partlyCloudy
-        } else if rainProb > 0.05 {
-            return .cloudy
-        } else {
-            return .sunny
+        default: return 18        // Fall
         }
     }
 }
@@ -289,7 +244,8 @@ final class ForecastService: ObservableObject {
     @Published private(set) var isLoading: Bool = false
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var errorMessage: String?
-    @Published private(set) var usedMockData: Bool = false
+    /// The last refresh got no real forecast.
+    @Published private(set) var isUnavailable: Bool = false
     @Published private(set) var locationName: String?
     /// Last device fix, so a calendar pin can be compared with home. Kept across
     /// launches so a pin works before the first location fix (or when it fails).
@@ -298,11 +254,13 @@ final class ForecastService: ObservableObject {
     }
     
     private var provider: WeatherProvider = WeatherKitProvider()
-    private var fallbackProvider: WeatherProvider = MockWeatherProvider()
+    private var fallbackProvider: WeatherProvider = OpenMeteoProvider()
     
     /// Cache interval: refresh only if last update was more than this many seconds ago
     private let cacheInterval: TimeInterval = 3600  // 1 hour
     private let minRefreshInterval: TimeInterval = 3600
+    /// After a failure, try again sooner.
+    static let failureRetryInterval: TimeInterval = 5 * 60
     private var lastRefreshAttempt: Date?
     
     private init() {}
@@ -312,7 +270,7 @@ final class ForecastService: ObservableObject {
         guard !isLoading else { return }
         let now = Date()
         if !force, let lastAttempt = lastRefreshAttempt,
-           now.timeIntervalSince(lastAttempt) < minRefreshInterval {
+           now.timeIntervalSince(lastAttempt) < (isUnavailable ? Self.failureRetryInterval : minRefreshInterval) {
             return
         }
         // Check if we have recent data
@@ -321,54 +279,56 @@ final class ForecastService: ObservableObject {
         }
         
         updateIfChanged(&isLoading, true)
+        defer { updateIfChanged(&isLoading, false) }
         lastRefreshAttempt = now
         updateIfChanged(&errorMessage, nil)
-        updateIfChanged(&usedMockData, false)
-        
+
+        let clLocation: CLLocation
         do {
-            // Get current location
             let location = try await LocationManager.shared.requestLocation()
-            let clLocation = CLLocation(latitude: location.latitude, longitude: location.longitude)
             homeCoordinate = DeviceCoordinate(latitude: location.latitude, longitude: location.longitude)
-            
-            // Resolve location name for UI display
-            updateIfChanged(&locationName, await resolveLocationName(for: clLocation))
-            
-            // Try WeatherKit first
-            do {
-                setForecastsIfChanged(try await provider.forecastNext3Days(for: clLocation))
-                updateIfChanged(&lastUpdated, Date())
-            } catch {
-                // Fall back to mock data
-                print("WeatherKit failed, using mock: \(error.localizedDescription)")
-                setForecastsIfChanged(try await fallbackProvider.forecastNext3Days(for: clLocation))
-                updateIfChanged(&lastUpdated, Date())
-                updateIfChanged(&usedMockData, true)
-            }
+            clLocation = CLLocation(latitude: location.latitude, longitude: location.longitude)
         } catch {
-            if let locError = error as? LocationManager.LocError {
-                switch locError {
-                case .busy:
-                    updateIfChanged(&isLoading, false)
-                    return
-                default:
-                    break
-                }
+            // A slow or busy fix can use the last real one; a refused permission can't.
+            guard Self.canUseSavedLocation(after: error), let saved = homeCoordinate else {
+                markUnavailable(error)
+                return
             }
-            // Location failed, use mock with default location
-            print("Location failed: \(error.localizedDescription)")
-            do {
-                let defaultLocation = CLLocation(latitude: 32.0853, longitude: 34.7818) // Tel Aviv
-                updateIfChanged(&locationName, nil)
-                setForecastsIfChanged(try await fallbackProvider.forecastNext3Days(for: defaultLocation))
-                updateIfChanged(&lastUpdated, Date())
-                updateIfChanged(&usedMockData, true)
-            } catch {
-                updateIfChanged(&errorMessage, error.localizedDescription)
-            }
+            clLocation = CLLocation(latitude: saved.latitude, longitude: saved.longitude)
         }
-        
-        updateIfChanged(&isLoading, false)
+
+        // Resolve location name for UI display
+        updateIfChanged(&locationName, await resolveLocationName(for: clLocation))
+
+        do {
+            let days: [DayForecast]
+            do {
+                days = try await provider.forecastNext3Days(for: clLocation)
+            } catch {
+                days = try await fallbackProvider.forecastNext3Days(for: clLocation)
+            }
+            setForecastsIfChanged(days)
+            updateIfChanged(&lastUpdated, Date())
+            updateIfChanged(&isUnavailable, false)
+        } catch {
+            markUnavailable(error)
+        }
+    }
+
+    /// Keeps the real days already loaded (minus the ones that passed) and never invents any.
+    private func markUnavailable(_ error: Error) {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        setForecastsIfChanged(forecasts.filter { calendar.startOfDay(for: $0.date) >= today })
+        updateIfChanged(&errorMessage, error.localizedDescription)
+        updateIfChanged(&isUnavailable, true)
+    }
+
+    private static func canUseSavedLocation(after error: Error) -> Bool {
+        switch error as? LocationManager.LocError {
+        case .denied, .restricted, .servicesDisabled: return false
+        default: return true
+        }
     }
     
     /// Force refresh (ignores cache)

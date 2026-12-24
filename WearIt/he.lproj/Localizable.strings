@@ -148,6 +148,7 @@
 "weather_rainy" = "גשום";
 "weather_stormy" = "סוער";
 "weather_snow" = "שלג";
+"weather_forecast_unavailable" = "התחזית לא זמינה כרגע";
 "weather_temperature" = "טמפרטורה";
 "weather_formality" = "פורמליות";
 
@@ -1304,6 +1305,13 @@
 "shop_action_save" = "שמור";
 "shop_action_unsave" = "הסר מהשמורים";
 "shop_action_dismiss" = "לא בשבילי";
+"shop_dismiss_reason_title" = "למה לא?";
+"shop_dismiss_reason_price" = "המחיר";
+"shop_dismiss_reason_color" = "הצבע";
+"shop_dismiss_reason_style" = "הסגנון";
+"shop_dismiss_reason_type" = "סוג הפריט";
+"shop_dismiss_reason_brand" = "המותג";
+"shop_dismiss_reason_own" = "יש לי דומה";
 "shop_action_bought" = "רכשתי";
 "shop_wears_per_month_format" = "הערכה: כ־%d פעמים בחודש";
 "shop_reason_gap_rain" = "חסר לך משהו לגשם";

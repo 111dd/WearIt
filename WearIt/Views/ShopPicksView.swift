@@ -109,7 +109,8 @@ enum ShopPicksEngine {
             else if actions[.saved] != nil { kind = .saved }
             else { kind = .opened }
             guard let date = actions[kind] else { return nil }
-            return ShopSearchProfile.FeedbackItem(item: item, kind: kind, date: date)
+            return ShopSearchProfile.FeedbackItem(item: item, kind: kind, date: date,
+                dismissReason: kind == .dismissed ? feedback.dismissReason(id) : nil)
         }
     }
 
@@ -292,6 +293,7 @@ enum ShopPicksEngine {
             hash.combine(garment.minTempC)
             hash.combine(garment.maxTempC)
             hash.combine(garment.seasonSuitability)
+            hash.combine(garment.seasonsRaw)
             hash.combine(garment.isBlocked)
             hash.combine(garment.unavailableUntil)
             hash.combine(garment.shopProductID)
@@ -396,6 +398,7 @@ struct ShopPicksView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.exposureSurfaceActive) private var exposureSurfaceActive
     @EnvironmentObject private var weather: WeatherCenter
     @ObservedObject private var catalog = ShopCatalogService.shared
     @ObservedObject private var feedback = ShopFeedbackStore.shared
@@ -421,6 +424,7 @@ struct ShopPicksView: View {
     @State private var matchRevision = 0
     @State private var isRanking = false
     @State private var purchaseNotice: PurchaseNotice?
+    @State private var dismissPrompt: DismissPrompt?
     @State private var purchaseDetails: Garment?
     @State private var purchaseError = false
     private struct PurchaseNotice: Identifiable {
@@ -429,6 +433,11 @@ struct ShopPicksView: View {
         let profile: UserProfile?
         let undo: ShopFeedbackStore.PurchaseUndo
         var garment: Garment { imported.garment }
+    }
+    /// The optional "why not?" question shown after "Not for me".
+    private struct DismissPrompt: Identifiable {
+        let id = UUID()
+        let product: ShopProduct
     }
     @State private var mode: Mode = .personalized
     @State private var shoppingPreferencesProfile: UserProfile?
@@ -650,6 +659,16 @@ struct ShopPicksView: View {
                     try? await Task.sleep(for: .seconds(10))
                     guard !Task.isCancelled, purchaseNotice?.id == notice.id else { return }
                     purchaseNotice = nil
+                }
+            } else if let prompt = dismissPrompt {
+                ShopDismissReasonBar(product: prompt.product) { reason in
+                    feedback.setDismissReason(reason, for: prompt.product.id)
+                    dismissPrompt = nil
+                }
+                .task(id: prompt.id) {
+                    try? await Task.sleep(for: .seconds(12))
+                    guard !Task.isCancelled, dismissPrompt?.id == prompt.id else { return }
+                    dismissPrompt = nil
                 }
             }
         }
@@ -921,7 +940,9 @@ struct ShopPicksView: View {
                     ForEach(section.picks) { pick in pickCard(pick) }
                 }
             } else {
-                ForEach(shown) { pick in pickCard(pick) }
+                ForEach(shown) { pick in
+                    pickCard(pick).modifier(ShopImpressionVisibility(productID: pick.id, enabled: countsImpressions))
+                }
             }
             if mode == .browse, shown.count >= browseLimit {
                 Button(String(localized: "shop_browse_more")) { browseLimit += 60 }
@@ -943,6 +964,12 @@ struct ShopPicksView: View {
             guard let picks = groups[category], !picks.isEmpty else { return nil }
             return BrowseSection(category: category, picks: picks)
         }
+    }
+
+    /// For You cards count as seen only while this screen is the one in front. The root tab gets
+    /// the flag from `RootView`; a pushed copy is in front whenever it is on screen.
+    private var countsImpressions: Bool {
+        mode == .personalized && (exposureSurfaceActive || !isRoot) && productDetails == nil
     }
 
     private func pickCard(_ pick: PurchaseScorer.Pick) -> ShopPickCard {
@@ -1023,12 +1050,14 @@ struct ShopPicksView: View {
                 let imported = try ShopPurchaseImporter.shared.add(pick.product, profile: profile, context: context)
                 let undo = feedback.recordPurchase(pick)
                 purchaseNotice = PurchaseNotice(imported: imported, profile: profile, undo: undo)
+                dismissPrompt = nil
             } catch { purchaseError = true; return }
         } else {
             feedback.record(kind, pick: pick)
             if kind == .dismissed {
                 ShopPersonalSelection.dismiss(pick.id, profileID: profile?.id,
                     preferences: profile?.shoppingPreferences ?? ShoppingPreferences())
+                dismissPrompt = DismissPrompt(product: pick.product)
             }
         }
         withAnimation(.snappy) {
@@ -1967,5 +1996,90 @@ struct ShopPicksSection: View {
             hash.combine(state.lookWeights); hash.combine(state.lookBias); hash.combine(state.lookInteractionCount)
         }
         return hash.finalize()
+    }
+}
+
+/// Counts a For You card as seen once half of it has stayed on screen for 1.5 seconds
+/// (`ShopImpressionLog`). Scrolling past, another tab or the background cancels the wait.
+private struct ShopImpressionVisibility: ViewModifier {
+    let productID: String
+    let enabled: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var inViewport = false
+
+    private var canRecord: Bool { enabled && inViewport && scenePhase == .active }
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollVisibilityChange(threshold: 0.5) { inViewport = $0 }
+            .onDisappear { inViewport = false }
+            .task(id: canRecord ? productID : "") {
+                guard canRecord else { return }
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard !Task.isCancelled else { return }
+                ShopImpressionLog.shared.recordSeen(productID)
+            }
+    }
+}
+
+/// One optional tap after "Not for me": what was wrong. Skipping it keeps the general lesson;
+/// answering narrows the lesson to that attribute (`ShopFeedbackStore.setDismissReason`).
+private struct ShopDismissReasonBar: View {
+    let product: ShopProduct
+    let onSelect: (ShopDismissReason) -> Void
+
+    /// Only reasons this product can be judged on.
+    private var reasons: [ShopDismissReason] {
+        ShopDismissReason.allCases.filter { reason in
+            switch reason {
+            case .price: return product.price != nil
+            case .color: return !product.colors.isEmpty
+            case .type: return product.itemType != nil && product.itemType != .other
+            case .brand: return !(product.item.brand ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            case .style, .alreadyOwn: return true
+            }
+        }
+    }
+
+    private func title(_ reason: ShopDismissReason) -> String {
+        switch reason {
+        case .price: return String(localized: "shop_dismiss_reason_price")
+        case .color: return String(localized: "shop_dismiss_reason_color")
+        case .style: return String(localized: "shop_dismiss_reason_style")
+        case .type: return String(localized: "shop_dismiss_reason_type")
+        case .brand: return String(localized: "shop_dismiss_reason_brand")
+        case .alreadyOwn: return String(localized: "shop_dismiss_reason_own")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+            Text(String(localized: "shop_dismiss_reason_title"))
+                .font(.subheadline.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: DS.Spacing.xs) {
+                    ForEach(reasons, id: \.self) { reason in
+                        Button {
+                            DS.haptic(0.3)
+                            onSelect(reason)
+                        } label: {
+                            Text(title(reason))
+                                .font(.subheadline)
+                                .padding(.horizontal, DS.Spacing.sm)
+                                .padding(.vertical, DS.Spacing.xs)
+                                .background(Capsule().fill(Color.secondary.opacity(0.1)))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, DS.Spacing.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial)
     }
 }

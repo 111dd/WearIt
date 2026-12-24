@@ -562,7 +562,7 @@ struct WardrobeView: View {
             
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: DS.Spacing.xs) {
-                    ForEach(SeasonSuitability.allCases, id: \.self) { season in
+                    ForEach(SeasonSuitability.concrete, id: \.self) { season in
                         DSChip(
                             season.shortTitle,
                             icon: season.icon,
@@ -693,10 +693,8 @@ struct WardrobeView: View {
     }
 
     private func seasonMatches(_ garment: Garment, allowedSeasons: Set<SeasonSuitability>) -> Bool {
-        guard let season = garment.seasonSuitability else {
-            return true
-        }
-        return season == .allSeason || allowedSeasons.contains(season)
+        let seasons = garment.seasons
+        return seasons.isEmpty || !seasons.isDisjoint(with: allowedSeasons)
     }
 
     private var wardrobeColumns: [GridItem] {
@@ -840,7 +838,7 @@ struct WardrobeView: View {
 
     private func wardrobeMetaLine(for garment: Garment) -> String {
         var parts: [String] = []
-        if let season = garment.seasonSuitability?.title { parts.append(season) }
+        if let season = SeasonSuitability.label(for: garment.seasons) { parts.append(season) }
         if let fit = garment.fitTag?.title { parts.append(fit) }
         if let size = garment.sizeOption?.title { parts.append(size) }
         return parts.isEmpty ? String(localized: "garment_meta_default") : parts.joined(separator: " · ")
@@ -946,7 +944,15 @@ extension SeasonSuitability {
         case .allSeason: return String(localized: "season_all_short")
         }
     }
-    
+
+    /// "Summer + Spring/Fall", or the all-season title when every season is selected.
+    static func label(for seasons: Set<SeasonSuitability>) -> String? {
+        let real = concrete.filter(seasons.contains)
+        if real.isEmpty { return nil }
+        if real.count == concrete.count { return String(localized: "season_all_season") }
+        return real.map(\.shortTitle).joined(separator: " + ")
+    }
+
     var color: Color {
         switch self {
         case .summer: return .orange

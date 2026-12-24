@@ -154,6 +154,7 @@ enum PurchaseScorer {
             guard metrics.personal >= (accessoryEvidence ? 0.2 : 0.28), metrics.evidence >= 2 || accessoryEvidence,
                   metrics.avoid < 0.8, reaction > -0.6 else { return nil }
             let quick = metrics.personal + 0.22 * (need?.priority ?? 0) + 0.15 * reaction
+                - input.feedbackSignals.pricePenalty(for: product)
                 + searchBonus(product, profile: input.searchProfile)
                 + usefulDealBoost(product, personal: metrics.personal, usefulness: 0.65,
                     need: need?.priority ?? 0, redundancy: 0)
@@ -231,7 +232,7 @@ enum PurchaseScorer {
                 && wardrobe.contains { $0.category == .outer && !$0.isCurrentlyUnavailable && weatherFit($0, context: current.context) }
             let nowFits = !current.hasWeather || weatherFit(garment, context: current.context) || hasSuitableLayer
             let planned = bestPlannedLook(for: garment, plans: plans, state: state, input: input)
-            let future = !nowFits && planned == nil && input.includeNextSeasonDeals && garment.seasonSuitability == nextSeason
+            let future = !nowFits && planned == nil && input.includeNextSeasonDeals && isSeasonal(garment, for: nextSeason)
                 && (product.discountPercent ?? 0) >= 30 && candidate.metrics.personal >= 0.45
             guard nowFits || future || planned != nil else { continue }
             let lookContext = planned?.context ?? (future ? context(input: input, temperature: seasonalTemperature(nextSeason), raining: false) : current.context)
@@ -255,7 +256,9 @@ enum PurchaseScorer {
             let features = featureVector(taste: candidate.metrics.personal, looks: usefulness, need: need,
                 discount: discount, redundancy: redundancy, product: product,
                 metrics: candidate.metrics, planned: planned != nil, future: future, reaction: candidate.reaction)
+            // A price the user called too high lowers the order; it does not decide eligibility.
             let score = (1 - learnedShare) * prior + learnedShare * input.model.predict(features)
+                - input.feedbackSignals.pricePenalty(for: product)
                 + searchBonus(product, profile: input.searchProfile)
                 + usefulDealBoost(product, personal: candidate.metrics.personal, usefulness: usefulness,
                     need: need, redundancy: redundancy)
@@ -563,6 +566,11 @@ enum PurchaseScorer {
         case 6...8: return .transitional
         default: return .winter
         }
+    }
+    /// Suits the coming season without being an all-year piece.
+    private static func isSeasonal(_ garment: Garment, for season: SeasonSuitability) -> Bool {
+        let seasons = garment.seasons
+        return seasons.contains(season) && seasons.count < SeasonSuitability.concrete.count
     }
     private static func seasonalTemperature(_ season: SeasonSuitability) -> Double {
         switch season { case .winter: return 10; case .summer: return 27; case .transitional: return 18; case .allSeason: return 20 }

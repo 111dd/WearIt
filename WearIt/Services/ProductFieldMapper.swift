@@ -12,15 +12,15 @@ enum ProductFieldMapper {
         if let title, onePieceType(in: title) != nil { return .top }
 
         // Scored phrases — longer / more specific wins within each bucket.
-        let shoesScore = bestScore(haystack, [
+        let shoesScore = score(haystack, [
             "footwear", "sneaker", "loafer", "sandal", "boot", "heel", "shoe",
             "נעליים", "סניקרס", "מגפיים", "סנדלים"
         ])
-        let outerScore = bestScore(haystack, [
+        let outerScore = score(haystack, [
             "outerwear", "raincoat", "windbreaker", "puffer", "parka", "blazer", "jacket", "coat",
             "מעיל", "גקט", "ג'קט", "בלייזר"
         ])
-        let topScore = max(onePieceType(in: haystack) == nil ? 0 : 9, bestScore(haystack, [
+        let topScore = max(onePieceType(inNormalized: haystack) == nil ? 0 : 9, score(haystack, [
             "t-shirt", "tshirt", "tshirts", "knit shirt", "crew neck", "short sleeve", "long sleeve",
             "blouse", "cardigan", "sweater", "hoodie", "polo", "tank", "shirt", "shirts", "top", "tee", "vest",
             "טי שרט", "טי-שרט", "טישרט", "טישירט", "חולצה", "חולצות", "גופיה", "קפוצון", "סווטשירט", "סוודר", "פולו"
@@ -30,14 +30,14 @@ enum ProductFieldMapper {
                 "sweatpant", "legging", "trouser", "jogger", "chino", "skirt", "jean", "jeans", "pant", "pants", "bottom", "shorts",
                 "מכנסיים", "מכנסי", "ג'ינס", "גינס", "שורט", "חצאית", "טייץ", "טרנינג"
             ]
-            if hasStandaloneShorts(haystack) {
-                return max(bestScore(haystack, phrases), 8)
+            if standaloneShorts(haystack) {
+                return max(score(haystack, phrases), 8)
             }
-            return bestScore(haystack, phrases)
+            return score(haystack, phrases)
         }()
         // Match a jewelry ring as a word, never the substring in "spring" apparel.
-        let isRing = haystack.range(of: #"\brings?\b"#, options: .regularExpression) != nil
-        let accessoryScore = max(isRing ? 4 : 0, bestScore(haystack, [
+        let isRing = mentionsRing(haystack)
+        let accessoryScore = max(isRing ? 4 : 0, score(haystack, [
             "sunglass", "jewellery", "jewelry", "necklace", "bracelet", "earring", "pendant", "accessor", "scarf", "watch", "belt", "bag", "hat", "cap", "tie",
             "משקפיים", "צעיף", "חגורה", "תיק", "כובע", "שעון", "תכשיט", "שרשרת", "צמיד", "עגיל", "טבעת", "עניבה"
         ]))
@@ -62,13 +62,58 @@ enum ProductFieldMapper {
         }
 
         // Weak apparel signal only — still better than guessing bottoms from "short".
-        if haystack.contains("clothing") || path.localizedCaseInsensitiveContains("Apparel") {
+        if containsBytes(haystack, "clothing") || path.localizedCaseInsensitiveContains("Apparel") {
             return .top
         }
         return nil
     }
 
     // MARK: - Item type
+
+    private static let itemTypeKeywords: [(ItemType, [String])] = [
+        (.tshirt, ["t-shirt", "tshirt", "tshirts", "crew neck", "tee ", " tee", "טי שרט", "טי-שרט", "טישרט", "טישירט"]),
+        (.polo, ["polo", "פולו"]),
+        (.shirt, ["dress shirt", "button-down", "button down", "oxford shirt", "knit shirt", "חולצה מכופתרת", "shirts"]),
+        (.blouse, ["blouse"]),
+        (.tank, ["tank", "sleeveless", "גופיה"]),
+        (.hoodie, ["hoodie", "hooded", "קפוצון"]),
+        (.cardigan, ["cardigan", "קרדיגן"]),
+        (.sweater, ["sweater", "sweatshirt", "jumper", "pullover", "סוודר", "סריג", "סווטשירט", "סווטשרט"]),
+        (.vest, ["vest"]),
+        (.jeans, ["jean", "jeans", "denim pant", "ג'ינס", "גינס"]),
+        (.chinos, ["chino"]),
+        (.trousers, ["trouser", "slack", "מכנסיים ארוכים"]),
+        (.shorts, ["shorts", "short pant", "short trouser", "chino short", "jean short", "bermuda", "boardshort", "מכנסיים קצרים", "שורטס"]),
+        (.skirt, ["skirt", "חצאית"]),
+        (.leggings, ["legging", "טייץ"]),
+        (.joggers, ["jogger"]),
+        (.sweatpants, ["sweatpant", "sweat pant", "טרנינג"]),
+        (.sneakers, ["sneaker", "trainer", "running shoe", "סניקרס"]),
+        (.boots, ["boot", "מגף", "מגפיים"]),
+        (.loafers, ["loafer"]),
+        (.sandals, ["sandal", "סנדל"]),
+        (.heels, ["heel", "pump", "עקב"]),
+        (.flats, ["flat"]),
+        (.oxfords, ["oxford"]),
+        (.slippers, ["slipper"]),
+        (.denim_jacket, ["denim jacket", "jean jacket"]),
+        (.raincoat, ["raincoat", "rain coat"]),
+        (.windbreaker, ["windbreaker", "wind breaker"]),
+        (.puffer, ["puffer", "down jacket"]),
+        (.parka, ["parka"]),
+        (.blazer, ["blazer", "בלייזר"]),
+        (.jacket, ["jacket", "גקט", "ג'קט"]),
+        (.coat, ["coat", "מעיל"]),
+        (.sunglasses, ["sunglass", "משקפי שמש"]),
+        (.jewelry, ["jewel", "necklace", "bracelet", "earring", "pendant", "תכשיט", "שרשרת", "צמיד", "עגיל", "טבעת"]),
+        (.scarf, ["scarf", "צעיף"]),
+        (.belt, ["belt", "חגורה"]),
+        (.watch, ["watch", "שעון"]),
+        (.bag, ["bag", "backpack", "tote", "תיק"]),
+        (.hat, ["hat", "beanie", "כובע"]),
+        (.cap, ["cap", "baseball cap"]),
+        (.tie, ["tie", "necktie", "עניבה"])
+    ]
 
     static func mapItemType(path: String, title: String?, category: Category?) -> ItemType? {
         // The product's own name says what it is; shop paths are broad
@@ -79,62 +124,17 @@ enum ProductFieldMapper {
         }
         let haystack = normalize("\(path) \(title ?? "")")
         guard !haystack.isEmpty else { return nil }
-        if category == nil || category == .top, let onePiece = onePieceType(in: haystack) {
+        if category == nil || category == .top, let onePiece = onePieceType(inNormalized: haystack) {
             return onePiece
         }
-        if category == .accessory, haystack.range(of: #"\brings?\b"#, options: .regularExpression) != nil { return .jewelry }
-
-        let pairs: [(ItemType, [String])] = [
-            (.tshirt, ["t-shirt", "tshirt", "tshirts", "crew neck", "tee ", " tee", "טי שרט", "טי-שרט", "טישרט", "טישירט"]),
-            (.polo, ["polo", "פולו"]),
-            (.shirt, ["dress shirt", "button-down", "button down", "oxford shirt", "knit shirt", "חולצה מכופתרת", "shirts"]),
-            (.blouse, ["blouse"]),
-            (.tank, ["tank", "sleeveless", "גופיה"]),
-            (.hoodie, ["hoodie", "hooded", "קפוצון"]),
-            (.cardigan, ["cardigan", "קרדיגן"]),
-            (.sweater, ["sweater", "sweatshirt", "jumper", "pullover", "סוודר", "סריג", "סווטשירט", "סווטשרט"]),
-            (.vest, ["vest"]),
-            (.jeans, ["jean", "jeans", "denim pant", "ג'ינס", "גינס"]),
-            (.chinos, ["chino"]),
-            (.trousers, ["trouser", "slack", "מכנסיים ארוכים"]),
-            (.shorts, ["shorts", "short pant", "short trouser", "chino short", "jean short", "bermuda", "boardshort", "מכנסיים קצרים", "שורטס"]),
-            (.skirt, ["skirt", "חצאית"]),
-            (.leggings, ["legging", "טייץ"]),
-            (.joggers, ["jogger"]),
-            (.sweatpants, ["sweatpant", "sweat pant", "טרנינג"]),
-            (.sneakers, ["sneaker", "trainer", "running shoe", "סניקרס"]),
-            (.boots, ["boot", "מגף", "מגפיים"]),
-            (.loafers, ["loafer"]),
-            (.sandals, ["sandal", "סנדל"]),
-            (.heels, ["heel", "pump", "עקב"]),
-            (.flats, ["flat"]),
-            (.oxfords, ["oxford"]),
-            (.slippers, ["slipper"]),
-            (.denim_jacket, ["denim jacket", "jean jacket"]),
-            (.raincoat, ["raincoat", "rain coat"]),
-            (.windbreaker, ["windbreaker", "wind breaker"]),
-            (.puffer, ["puffer", "down jacket"]),
-            (.parka, ["parka"]),
-            (.blazer, ["blazer", "בלייזר"]),
-            (.jacket, ["jacket", "גקט", "ג'קט"]),
-            (.coat, ["coat", "מעיל"]),
-            (.sunglasses, ["sunglass", "משקפי שמש"]),
-            (.jewelry, ["jewel", "necklace", "bracelet", "earring", "pendant", "תכשיט", "שרשרת", "צמיד", "עגיל", "טבעת"]),
-            (.scarf, ["scarf", "צעיף"]),
-            (.belt, ["belt", "חגורה"]),
-            (.watch, ["watch", "שעון"]),
-            (.bag, ["bag", "backpack", "tote", "תיק"]),
-            (.hat, ["hat", "beanie", "כובע"]),
-            (.cap, ["cap", "baseball cap"]),
-            (.tie, ["tie", "necktie", "עניבה"])
-        ]
+        if category == .accessory, mentionsRing(haystack) { return .jewelry }
 
         var best: (type: ItemType, score: Int)?
-        for (type, keywords) in pairs {
+        for (type, keywords) in itemTypeKeywords {
             if let category, !category.itemTypes.contains(type), type != .other {
                 continue
             }
-            let score = bestScore(haystack, keywords)
+            let score = score(haystack, keywords)
             if score > 0, best == nil || score > best!.score {
                 best = (type, score)
             }
@@ -144,13 +144,13 @@ enum ProductFieldMapper {
             return best.type
         }
 
-        if category == .bottom, hasStandaloneShorts(haystack) {
+        if category == .bottom, standaloneShorts(haystack) {
             return .shorts
         }
 
         // Pants without a more specific type — only when "pant" is present (not bare defaults).
         if category == .bottom || category == nil {
-            if bestScore(haystack, ["pant"]) >= 4, bestScore(haystack, ["jean", "chino", "jogger", "sweat"]) == 0 {
+            if score(haystack, ["pant"]) >= 4, score(haystack, ["jean", "chino", "jogger", "sweat"]) == 0 {
                 if category == nil || category == .bottom {
                     return .trousers
                 }
@@ -163,16 +163,20 @@ enum ProductFieldMapper {
 
     /// True for garment shorts, false for "short sleeve" tops.
     static func hasStandaloneShorts(_ haystack: String) -> Bool {
-        let text = normalize(haystack)
-        if text.contains("shorts") { return true }
-        guard text.contains("short") else { return false }
-        if text.contains("short sleeve") || text.contains("short-sleeve") || text.contains("shortsleeve") {
+        standaloneShorts(normalize(haystack))
+    }
+
+    /// `text` is already normalized.
+    private static func standaloneShorts(_ text: String) -> Bool {
+        if containsBytes(text, "shorts") { return true }
+        guard containsBytes(text, "short") else { return false }
+        if containsBytes(text, "short sleeve") || containsBytes(text, "short-sleeve") || containsBytes(text, "shortsleeve") {
             return false
         }
-        return bestScore(text, [
+        return score(text, [
             "short pant", "bermuda", "boardshort", "chino short", "jean short"
         ]) >= 3
-            || (text.contains("short") && bestScore(text, ["pant", "bottom", "trouser", "chino", "jean"]) >= 3)
+            || (containsBytes(text, "short") && score(text, ["pant", "bottom", "trouser", "chino", "jean"]) >= 3)
     }
 
     // MARK: - Colors
@@ -314,8 +318,10 @@ enum ProductFieldMapper {
         ]
         return aliases.compactMap { tag, english, hebrew in
             let matched = english.contains { phrase in
-                text.range(of: "\\b" + NSRegularExpression.escapedPattern(for: phrase) + "\\b", options: .regularExpression) != nil
-            } || hebrew.contains { text.contains($0) }
+                // The word-boundary check is needed only where the phrase occurs at all.
+                containsBytes(text, phrase)
+                    && text.range(of: "\\b" + NSRegularExpression.escapedPattern(for: phrase) + "\\b", options: .regularExpression) != nil
+            } || hebrew.contains { containsBytes(text, $0) }
             return matched ? tag : nil
         }
     }
@@ -334,7 +340,7 @@ enum ProductFieldMapper {
         ]
         var result: [MaterialTag] = []
         for tag in MaterialTag.allCases
-        where haystack.contains(tag.rawValue) || (aliases[tag] ?? []).contains(where: { haystack.contains($0) }) {
+        where containsBytes(haystack, tag.rawValue) || (aliases[tag] ?? []).contains(where: { containsBytes(haystack, $0) }) {
             if !result.contains(tag) {
                 result.append(tag)
             }
@@ -355,16 +361,16 @@ enum ProductFieldMapper {
             (.regular, ["regular fit", "classic fit", "straight fit", "גזרה רגילה", "גזרה ישרה"])
         ]
         let text = normalize(raw)
-        return pairs.first { $0.1.contains(where: { text.contains($0) }) }?.0
+        return pairs.first { $0.1.contains(where: { containsBytes(text, $0) }) }?.0
     }
 
     static func mapSleeve(_ raw: String?) -> SleeveLength? {
         guard let raw, !raw.isEmpty else { return nil }
         let text = normalize(raw)
-        if ["long sleeve", "long-sleeve", "שרוול ארוך", "שרוולים ארוכים"].contains(where: { text.contains($0) }) {
+        if ["long sleeve", "long-sleeve", "שרוול ארוך", "שרוולים ארוכים"].contains(where: { containsBytes(text, $0) }) {
             return .long
         }
-        if ["short sleeve", "short-sleeve", "שרוול קצר", "שרוולים קצרים"].contains(where: { text.contains($0) }) {
+        if ["short sleeve", "short-sleeve", "שרוול קצר", "שרוולים קצרים"].contains(where: { containsBytes(text, $0) }) {
             return .short
         }
         return nil
@@ -382,7 +388,7 @@ enum ProductFieldMapper {
             (.animalPrint, ["leopard", "zebra", "animal print", "נמר"])
         ]
         let text = normalize(raw)
-        return pairs.first { $0.1.contains(where: { text.contains($0) }) }?.0
+        return pairs.first { $0.1.contains(where: { containsBytes(text, $0) }) }?.0
     }
 
     // MARK: - Apparel gate
@@ -423,10 +429,10 @@ enum ProductFieldMapper {
             "tool kit", "hardware", "paint can",
             "kitchen", "cookware", "cutlery"
         ]
-        if bestScore(haystack, denied) >= 4 { return false }
+        if score(haystack, denied) >= 4 { return false }
         // Hebrew common non-apparel
-        if haystack.contains("נר ") || haystack.hasSuffix(" נר") || haystack == "נר"
-            || haystack.contains("נרות") {
+        if containsBytes(haystack, "נר ") || haystack.hasSuffix(" נר") || haystack == "נר"
+            || containsBytes(haystack, "נרות") {
             return false
         }
 
@@ -443,7 +449,7 @@ enum ProductFieldMapper {
             "scarf", "belt", "handbag", "backpack",
             "טי שרט", "טישרט", "חולצה", "מכנסיים", "נעליים", "מעיל", "גקט"
         ]
-        if bestScore(haystack, allowed) >= 4 { return true }
+        if score(haystack, allowed) >= 4 { return true }
 
         // Re-run taxonomy on the combined text in case path alone lacked signal.
         if mapCategory(path: path ?? "", title: title) != nil { return true }
@@ -465,10 +471,17 @@ enum ProductFieldMapper {
     /// A dress shirt/shoe is still a shirt/shoe; one-piece silhouettes need
     /// explicit words rather than the substring in "dressing" or "address".
     private static func onePieceType(in raw: String) -> ItemType? {
-        let text = normalize(raw)
-        if text.range(of: #"\b(?:jumpsuits?|playsuits?|rompers?|אוברול(?:ים)?)\b"#, options: .regularExpression) != nil {
+        onePieceType(inNormalized: normalize(raw))
+    }
+
+    private static func onePieceType(inNormalized text: String) -> ItemType? {
+        // Each pattern can match only where one of these stems occurs, so most products
+        // (and their long shop paths) skip the regular expressions altogether.
+        if ["jumpsuit", "playsuit", "romper", "אוברול"].contains(where: { containsBytes(text, $0) }),
+           text.range(of: #"\b(?:jumpsuits?|playsuits?|rompers?|אוברול(?:ים)?)\b"#, options: .regularExpression) != nil {
             return .jumpsuit
         }
+        guard containsBytes(text, "dress") || containsBytes(text, "שמל") else { return nil }
         let withoutDressQualifiers = text.replacingOccurrences(
             of: dressQualifierPattern, with: "", options: .regularExpression
         )
@@ -479,23 +492,78 @@ enum ProductFieldMapper {
         return nil
     }
 
+    /// A jewelry ring as a word, never the substring in "spring" apparel. `text` is normalized.
+    private static func mentionsRing(_ text: String) -> Bool {
+        containsBytes(text, "ring") && text.range(of: #"\brings?\b"#, options: .regularExpression) != nil
+    }
+
     /// Score = longest matching phrase length. 0 if nothing matches.
     static func bestScore(_ haystack: String, _ phrases: [String]) -> Int {
-        let text = normalize(haystack)
+        score(normalize(haystack), phrases)
+    }
+
+    /// `bestScore` for text that is already normalized. Mapping one catalog product scores its
+    /// text against a few hundred phrases; normalizing a 2 KB shop path each time made the
+    /// catalog take most of a minute to load.
+    private static func score(_ text: String, _ phrases: [String]) -> Int {
         var best = 0
         for phrase in phrases {
-            let needle = normalize(phrase)
-            guard !needle.isEmpty, text.contains(needle) else { continue }
+            let needle = isNormalized(phrase) ? phrase : normalize(phrase)
+            guard !needle.isEmpty, containsBytes(text, needle) else { continue }
             best = max(best, needle.count)
         }
         return best
     }
 
+    /// Substring search on the UTF-8 bytes. `String.contains` goes through Foundation and
+    /// was most of the mapping time on long shop paths.
+    private static func containsBytes(_ text: String, _ needle: String) -> Bool {
+        let found = text.utf8.withContiguousStorageIfAvailable { haystack -> Bool? in
+            needle.utf8.withContiguousStorageIfAvailable { pattern -> Bool in
+                guard let start = haystack.baseAddress, let patternStart = pattern.baseAddress else {
+                    return pattern.isEmpty
+                }
+                return memmem(start, haystack.count, patternStart, pattern.count) != nil
+            }
+        }
+        if let found, let result = found { return result }
+        return text.contains(needle)
+    }
+
+    /// True when `normalize` would return the phrase unchanged, decided without building a
+    /// string: plain ASCII, no capitals, single spaces only inside. Anything else is normalized.
+    private static func isNormalized(_ phrase: String) -> Bool {
+        var previousWasSpace = true
+        for byte in phrase.utf8 {
+            if byte == 0x20 {
+                if previousWasSpace { return false }
+                previousWasSpace = true
+            } else {
+                guard byte > 0x20, byte < 0x7F, !(0x41...0x5A).contains(byte) else { return false }
+                previousWasSpace = false
+            }
+        }
+        return !previousWasSpace
+    }
+
+    /// Lowercase, with every run of whitespace as one space and none at the ends.
+    /// Works on Unicode scalars: a regular expression, or splitting by `Character`, costs
+    /// several times more on the long shop paths this runs on for every catalog product.
     static func normalize(_ raw: String) -> String {
-        raw
-            .lowercased()
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var result = String.UnicodeScalarView()
+        var pendingSpace = false
+        for scalar in raw.lowercased().unicodeScalars {
+            let isSpace = scalar.value < 0x80
+                ? (scalar.value == 0x20 || (0x09...0x0D).contains(scalar.value))
+                : scalar.properties.isWhitespace
+            if isSpace {
+                pendingSpace = !result.isEmpty
+            } else {
+                if pendingSpace { result.append(" "); pendingSpace = false }
+                result.append(scalar)
+            }
+        }
+        return String(result)
     }
 
     private static func splitColorTokens(_ value: String) -> [String] {

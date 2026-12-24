@@ -219,6 +219,7 @@
 "weather_rainy" = "Rainy";
 "weather_stormy" = "Stormy";
 "weather_snow" = "Snow";
+"weather_forecast_unavailable" = "Forecast unavailable";
 "weather_temperature" = "Temperature";
 "weather_formality" = "Formality";
 
@@ -1285,6 +1286,13 @@
 "shop_action_save" = "Save";
 "shop_action_unsave" = "Remove from saved";
 "shop_action_dismiss" = "Not for me";
+"shop_dismiss_reason_title" = "Why not?";
+"shop_dismiss_reason_price" = "Price";
+"shop_dismiss_reason_color" = "Color";
+"shop_dismiss_reason_style" = "Style";
+"shop_dismiss_reason_type" = "Kind of item";
+"shop_dismiss_reason_brand" = "Brand";
+"shop_dismiss_reason_own" = "I have one like it";
 "shop_action_bought" = "I bought it";
 "shop_wears_per_month_format" = "Estimated %d× a month";
 "shop_reason_gap_rain" = "You're missing something for rain";
