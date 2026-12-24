@@ -1,3 +1,9 @@
 /* Calendar permission prompt */
-"NSCalendarsFullAccessUsageDescription" = "WearIt reads your calendar to match looks to your day: workouts, work, dinners, weddings and holiday evenings. Events never leave your device.";
-"NSCalendarsUsageDescription" = "WearIt reads your calendar to match looks to your day: workouts, work, dinners, weddings and holiday evenings. Events never leave your device.";
+"NSCalendarsFullAccessUsageDescription" = "WearIt reads your calendar to match looks to your day: workouts, work, dinners, weddings and holiday evenings. Only an event's location is sent, to check the weather there.";
+"NSCalendarsUsageDescription" = "WearIt reads your calendar to match looks to your day: workouts, work, dinners, weddings and holiday evenings. Only an event's location is sent, to check the weather there.";
+
+/* Camera, location and photo permission prompts */
+"NSCameraUsageDescription" = "WearIt uses the camera to photograph your clothes and looks, and to scan barcodes and labels.";
+"NSLocationWhenInUseUsageDescription" = "WearIt uses your location to get the local forecast and suggest what to wear.";
+"NSPhotoLibraryUsageDescription" = "WearIt needs your photos so you can add clothes and looks from your library.";
+"NSPhotoLibraryAddUsageDescription" = "WearIt saves a look image to your photos when you choose to.";

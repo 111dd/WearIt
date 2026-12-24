@@ -4,7 +4,7 @@ import Testing
 
 struct LookDNATests {
 
-    private func garment(_ category: Category, _ color: ColorTag, fit: FitTag? = nil, formality: Int = 3) -> Garment {
+    private func garment(_ category: WearIt.Category, _ color: ColorTag, fit: FitTag? = nil, formality: Int = 3) -> Garment {
         let g = Garment()
         g.category = category
         g.colorTags = [color]

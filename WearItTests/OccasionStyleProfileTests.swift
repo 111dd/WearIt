@@ -4,7 +4,7 @@ import Testing
 
 struct OccasionStyleProfileTests {
 
-    private func garment(_ category: Category, _ itemType: ItemType, formality: Int) -> Garment {
+    private func garment(_ category: WearIt.Category, _ itemType: ItemType, formality: Int) -> Garment {
         let g = Garment()
         g.category = category
         g.itemType = itemType

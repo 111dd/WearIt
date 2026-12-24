@@ -17,6 +17,7 @@ enum AppLoadState: Equatable {
 enum BootstrapCoordinator {
     private static var criticalTask: Task<Void, Never>?
     private static var deferredTask: Task<Void, Never>?
+    private(set) static var didFinishDeferred = false
     private static let signposter = OSSignposter(
         subsystem: WearItPerformance.subsystem,
         category: WearItPerformance.SignpostCategory.bootstrap
@@ -43,6 +44,7 @@ enum BootstrapCoordinator {
             let state = signposter.beginInterval("deferred-bootstrap")
             defer { signposter.endInterval("deferred-bootstrap", state) }
             await work()
+            didFinishDeferred = true
         }
     }
 }
@@ -133,6 +135,9 @@ struct BootstrapView: View {
                 await NotificationService.shared.scheduleDailyNotifications(context: modelContext)
             }
 
+            // Saved products only, no download: the shopping tab should not start from an empty screen.
+            await ShopCatalogService.shared.loadSaved()
+
             // How much each item is loved is learned, not asked.
             LoveScoreLearner.run(context: modelContext)
 
@@ -142,6 +147,9 @@ struct BootstrapView: View {
                 garment.imagePath.map { GarmentVisualSimilarity.Item(garmentID: garment.id, imagePath: $0) }
             }
             await GarmentVisualSimilarity.shared.warmUp(items)
+
+            // Learn from the choices made since last time; look-alikes need the fingerprints above.
+            await TasteModelStore.shared.refresh(context: modelContext)
         }
     }
 

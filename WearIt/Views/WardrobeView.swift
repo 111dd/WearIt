@@ -61,6 +61,9 @@ struct WardrobeView: View {
     @AppStorage("wardrobeMicroQuestionLastDay") private var microQuestionLastDay = ""
     @State private var microQuestionDismissed = false
     @State private var microQuestion: WardrobeMicroQuestion?
+    /// Earliest time to ask the next "which look?" question.
+    @AppStorage("tasteQuestionNextDate") private var tasteQuestionNextDate = 0.0
+    @State private var tasteQuestion: TasteQuestion?
 
     private var forgottenCutoff: Date {
         Calendar.current.date(byAdding: .day, value: -21, to: currentDate) ?? currentDate
@@ -275,6 +278,16 @@ struct WardrobeView: View {
                     .padding(.horizontal, DS.Spacing.md)
                     .padding(.top, DS.Spacing.sm)
                     .transition(.opacity.combined(with: .move(edge: .top)))
+                case .taste(let question):
+                    TasteQuestionCard(question: question) { chosen in
+                        question.answer(chosen, modelContext: context)
+                        completeTasteQuestion(nextInDays: 3)
+                    } onDismiss: {
+                        completeTasteQuestion(nextInDays: 10)
+                    }
+                    .padding(.horizontal, DS.Spacing.md)
+                    .padding(.top, DS.Spacing.sm)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 case nil:
                     EmptyView()
                 }
@@ -379,6 +392,9 @@ struct WardrobeView: View {
     private func resolveMicroQuestion() -> WardrobeMicroQuestion? {
         guard !microQuestionDismissed, microQuestionLastDay != todayKey else { return nil }
 
+        // Goes first when due, or a wardrobe full of missing details would never let it in.
+        if let question = resolveTasteQuestion() { return .taste(question) }
+
         if let sleeve = allGarments
             .filter({ $0.needsSleeveAnswer && !$0.isCurrentlyUnavailable && $0.timesWorn > 0 })
             .max(by: { $0.timesWorn < $1.timesWorn }) {
@@ -409,6 +425,27 @@ struct WardrobeView: View {
         }
 
         return nil
+    }
+
+    /// Ranking looks is real work: it runs only when a question is due, and once.
+    private func resolveTasteQuestion() -> TasteQuestion? {
+        let now = Date().timeIntervalSince1970
+        guard now >= tasteQuestionNextDate else { return nil }
+        if let tasteQuestion, tasteQuestion.garmentIDs.isSubset(of: Set(allGarments.map(\.id))) { return tasteQuestion }
+        tasteQuestion = TasteQuestion.best(
+            garments: allGarments,
+            profile: CurrentUser.activeProfile(in: context, createIfNeeded: false),
+            modelContext: context
+        )
+        // Nothing worth asking today.
+        if tasteQuestion == nil { tasteQuestionNextDate = now + 86_400 }
+        return tasteQuestion
+    }
+
+    private func completeTasteQuestion(nextInDays days: Double) {
+        tasteQuestionNextDate = Date().timeIntervalSince1970 + days * 86_400
+        tasteQuestion = nil
+        completeMicroQuestion()
     }
 
     private func completeMicroQuestion() {
@@ -793,7 +830,16 @@ struct WardrobeView: View {
         for conflict in conflicts { targetAssignments[conflict] = nil }
         targetAssignments[slot] = garment.id
         target.setSlotAssignments(targetAssignments.mapValues { Optional($0) }, lockedSlots: targetLocks)
-        if targetAssignments != before { target.applyDayLookWearStatus(nil) }
+        if targetAssignments != before {
+            target.applyDayLookWearStatus(nil)
+            LookDecisionRecorder.record(
+                .userSwap, source: .wardrobe, plan: target, lookTime: .day,
+                look: before, result: targetAssignments,
+                profile: CurrentUser.activeProfile(in: context, createIfNeeded: false),
+                garment: { id in allGarments.first { $0.id == id } },
+                modelContext: context
+            )
+        }
         try? context.save()
     }
 
@@ -858,6 +904,7 @@ private enum WardrobeMicroQuestion {
     case sleeve(Garment)
     case occasionFit(Garment, GarmentOccasion)
     case brand(Garment)
+    case taste(TasteQuestion)
 }
 
 private struct WardrobeTileModel: Equatable {

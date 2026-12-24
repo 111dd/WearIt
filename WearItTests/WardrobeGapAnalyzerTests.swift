@@ -5,7 +5,7 @@ import Testing
 struct WardrobeGapAnalyzerTests {
 
     private func garment(
-        _ category: Category,
+        _ category: WearIt.Category,
         _ itemType: ItemType? = nil,
         warmth: Int = 3,
         formality: Int = 3,
@@ -112,7 +112,7 @@ struct WardrobeGapAnalyzerTests {
         #expect(WardrobeGapAnalyzer.analyze(input).isEmpty)
         input.checksRotation = true
         let targets = Set(WardrobeGapAnalyzer.analyze(input).filter { $0.kind == .thinRotation }.map(\.target))
-        #expect(targets == [Category.top.rawValue, Category.bottom.rawValue, Category.shoes.rawValue])
+        #expect(targets == [WearIt.Category.top.rawValue, WearIt.Category.bottom.rawValue, WearIt.Category.shoes.rawValue])
     }
 
     @Test func missingShoesIsTopPriority() {

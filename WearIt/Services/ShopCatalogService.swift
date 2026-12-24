@@ -99,6 +99,14 @@ struct ShopProduct: Identifiable, Hashable, Sendable {
     /// Every size the shop lists, mapped.
     let allSizes: [SizeOption]
     let fetchedAt: Date?
+    /// False for underwear, nightwear, swimwear and sets: they stay in Explore only.
+    var isEverydayPiece = true
+    /// Made for the slope or the pitch, whatever its category says.
+    var isSportsGear = false
+    /// The brand as ranking and filters compare it; empty when the shop names none.
+    var brandKey = ""
+    /// Every size the shop lists in stock is one the app knows, so a missing size is really missing.
+    var knowsStockSizes = false
 
     var id: String { item.id }
     var price: Double? { item.price.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
@@ -109,7 +117,7 @@ struct ShopProduct: Identifiable, Hashable, Sendable {
         if raw.isEmpty { return item.sizeAvailabilityKnown == true }
         // "One size", US shoes and other unsupported scales are unknown, not sold out.
         // A partially mapped list also cannot rule out the user's usual size.
-        return raw.allSatisfy { ProductFieldMapper.mapSize($0, category: category) != nil }
+        return knowsStockSizes
     }
 
     /// A recently republished catalog is not evidence of a recently checked offer.
@@ -158,7 +166,13 @@ final class ShopCatalogService: ObservableObject {
     private static let retryInterval: TimeInterval = 5 * 60
 
     @Published private(set) var products: [ShopProduct] = []
+    /// Built with the catalog, off the main thread, so screens never scan every product to draw.
+    private(set) var storeNames: [String: String] = [:]
+    private(set) var productsByID: [String: ShopProduct] = [:]
     @Published private(set) var isLoading = false
+    /// The first download is still running and only its first files are shown.
+    private(set) var isPartial = false
+    private var savedLoad: Task<Void, Never>?
     @Published private(set) var lastError: String?
     @Published private(set) var catalogGeneratedAt: Date?
     /// Count alone misses price, stock and preference-relevant metadata changes.
@@ -193,7 +207,26 @@ final class ShopCatalogService: ObservableObject {
     }
 
     /// Loads the cached catalog right away, then refreshes from the network when it's due.
-    func refreshIfNeeded(force: Bool = false) async {
+    /// Reads the files already on disk, without any network, so the shopping tab opens with products.
+    func loadSaved() async {
+        guard savedLoad == nil else { return }
+        let task = Task { await readSaved() }
+        savedLoad = task
+        await task.value
+    }
+
+    private func readSaved() async {
+        guard !isLoading, !didLoadCache else { return }
+        isLoading = true
+        defer { isLoading = false }
+        didLoadCache = true
+        if let cached = await Self.loadCachedCatalog() { apply(cached) }
+    }
+
+    /// `department` decides which files come first when there is nothing on disk yet.
+    func refreshIfNeeded(force: Bool = false, department: ShopDepartment = .automatic) async {
+        // The saved files may still be loading from launch; wait for them, then check for news.
+        if let savedLoad { await savedLoad.value }
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
@@ -208,8 +241,14 @@ final class ShopCatalogService: ObservableObject {
         lastCheck = Date()
 
         do {
-            let etag = products.isEmpty ? nil : UserDefaults.standard.string(forKey: Self.indexEtagKey)
-            switch try await Self.fetchIndexedCatalog(etag: etag) {
+            // Part of a catalog is not a version the server can call unchanged.
+            let isFirstLoad = products.isEmpty || isPartial
+            let etag = isFirstLoad ? nil : UserDefaults.standard.string(forKey: Self.indexEtagKey)
+            let showPart: @Sendable (MappedCatalog) async -> Void = { [weak self] part in
+                await self?.applyPart(part)
+            }
+            switch try await Self.fetchIndexedCatalog(etag: etag, known: products, department: department,
+                onPart: isFirstLoad ? showPart : nil) {
             case .unchanged:
                 break
             case .loaded(let catalog, let newEtag):
@@ -245,7 +284,8 @@ final class ShopCatalogService: ObservableObject {
 
     nonisolated private static let indexCacheName = "\(country.lowercased())-index.json"
 
-    nonisolated private static func fetchIndexedCatalog(etag: String?) async throws -> IndexRefresh {
+    nonisolated private static func fetchIndexedCatalog(etag: String?, known: [ShopProduct], department: ShopDepartment,
+        onPart: (@Sendable (MappedCatalog) async -> Void)?) async throws -> IndexRefresh {
         var request = URLRequest(url: countryFolderURL.appendingPathComponent("index.json"),
             cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
@@ -255,9 +295,10 @@ final class ShopCatalogService: ObservableObject {
         if http.statusCode == 404 { return .notPublished }
         guard http.statusCode == 200 else { throw HTTPStatusError(code: http.statusCode) }
         let index = try decodeIndex(data)
-        let catalog = try await loadShards(index, download: true)
+        let catalog = try await loadShards(index, download: true, known: known, department: department, onPart: onPart)
         // Every file of this index is on disk now; older files and the single-file cache can go.
-        let keep = Set(index.shards.compactMap(cacheName) + [indexCacheName])
+        let shardNames = index.shards.compactMap(cacheName)
+        let keep = Set(shardNames + shardNames.compactMap { mappedURL($0)?.lastPathComponent } + [indexCacheName])
         await Task.detached(priority: .utility) {
             guard let folder = cacheFolder else { return }
             try? data.write(to: folder.appendingPathComponent(indexCacheName), options: .atomic)
@@ -289,35 +330,139 @@ final class ShopCatalogService: ObservableObject {
     }
 
     /// Decodes one file at a time, so memory stays bounded however large the catalog grows.
-    nonisolated private static func loadShards(_ index: ShopCatalogIndex, download: Bool) async throws -> MappedCatalog {
-        try await Task.detached(priority: .utility) {
+    /// `known` are the products already in memory: the nightly files change price and stock on
+    /// most products but the words the mapper reads on very few.
+    nonisolated private static func loadShards(_ index: ShopCatalogIndex, download: Bool,
+        known: [ShopProduct] = [], department: ShopDepartment = .automatic,
+        onPart: (@Sendable (MappedCatalog) async -> Void)? = nil) async throws -> MappedCatalog {
+        try await Task.detached(priority: .userInitiated) {
             let storeNames = Dictionary(index.stores.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
             var seen = Set<String>()
             var products: [ShopProduct] = []
-            for shard in index.shards {
-                let data = try await shardData(shard, download: download)
+            let known = Dictionary(known.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let shards = ordered(index.shards, department: department)
+            var downloads: [Int: Task<Data, Error>] = [:]
+            defer { downloads.values.forEach { $0.cancel() } }
+            for (position, shard) in shards.enumerated() {
+                // A few files travel at once; they are still decoded one by one.
+                for next in position..<min(position + (download ? 4 : 1), shards.count) where downloads[next] == nil {
+                    downloads[next] = Task { try await shardData(shards[next], download: download) }
+                }
+                guard let data = try await downloads.removeValue(forKey: position)?.value else { continue }
                 let items = try JSONDecoder().decode(ShopCatalogShardFile.self, from: data).items
-                products += await mapConcurrently(items.filter { seen.insert($0.id).inserted }, storeNames: storeNames)
+                let fresh = items.filter { seen.insert($0.id).inserted }
+                let saved = cacheName(shard).flatMap { mappedURL($0) }
+                if let saved, let data = try? Data(contentsOf: saved),
+                   let mapped = try? JSONDecoder().decode([MappedProduct].self, from: data) {
+                    let byID = Dictionary(mapped.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    products += fresh.compactMap { item in
+                        byID[item.id]?.product(item, storeName: storeNames[item.store] ?? item.store)
+                    }
+                } else {
+                    let mapped = await mapConcurrently(fresh, storeNames: storeNames, known: known)
+                    products += mapped
+                    if let saved, let data = try? JSONEncoder().encode(mapped.map(MappedProduct.init)) {
+                        try? data.write(to: saved, options: .atomic)
+                    }
+                }
+                if let onPart, position < 2, position + 1 < shards.count, !products.isEmpty {
+                    await onPart(MappedCatalog(products: products, generatedAt: catalogDate(index.generatedAt)))
+                }
             }
             return MappedCatalog(products: products, generatedAt: catalogDate(index.generatedAt))
         }.value
     }
 
+    /// The user's own department first, smaller files before larger ones.
+    nonisolated private static func ordered(_ shards: [ShopCatalogIndex.Shard], department: ShopDepartment) -> [ShopCatalogIndex.Shard] {
+        guard department == .men || department == .women else { return shards }
+        func rank(_ shard: ShopCatalogIndex.Shard) -> Int {
+            shard.audience == department.rawValue ? 0 : shard.audience == "other" ? 1 : 2
+        }
+        return shards.sorted {
+            if rank($0) != rank($1) { return rank($0) < rank($1) }
+            return ($0.items ?? 0) == ($1.items ?? 0) ? $0.path < $1.path : ($0.items ?? 0) < ($1.items ?? 0)
+        }
+    }
+
+    /// What the mapper worked out about one product, kept on disk next to its catalog file.
+    /// Reading it back takes a small fraction of the time of mapping thousands of titles again.
+    private struct MappedProduct: Codable, Sendable {
+        let id: String
+        let title: String
+        let category: Category
+        let itemType: ItemType?
+        let colors: [ColorTag]
+        let materials: [MaterialTag]
+        let fit: FitTag?
+        let pattern: PatternTag?
+        let styleTags: [StyleTag]
+        let audience: String
+        let inStockSizes: [SizeOption]
+        let allSizes: [SizeOption]
+        let isEverydayPiece: Bool
+        let isSportsGear: Bool
+        let brandKey: String
+        let knowsStockSizes: Bool
+
+        init(_ product: ShopProduct) {
+            id = product.id; title = product.title; category = product.category; itemType = product.itemType
+            colors = product.colors; materials = product.materials; fit = product.fit; pattern = product.pattern
+            styleTags = product.styleTags; audience = product.audience.rawValue
+            inStockSizes = product.inStockSizes; allSizes = product.allSizes
+            isEverydayPiece = product.isEverydayPiece; isSportsGear = product.isSportsGear
+            brandKey = product.brandKey; knowsStockSizes = product.knowsStockSizes
+        }
+
+        func product(_ item: ShopCatalogItem, storeName: String) -> ShopProduct? {
+            guard let url = URL(string: item.url), let audience = ShopAudience(rawValue: audience) else { return nil }
+            return ShopProduct(item: item, storeName: storeName, url: url, title: title, category: category,
+                itemType: itemType, colors: colors, materials: materials, fit: fit, pattern: pattern,
+                styleTags: styleTags, audience: audience,
+                imageURL: (item.images ?? []).lazy.compactMap(URL.init(string:)).first(where: ShopCatalogService.isWebURL),
+                inStockSizes: inStockSizes, allSizes: allSizes, fetchedAt: ShopCatalogService.catalogDate(item.fetchedAt),
+                isEverydayPiece: isEverydayPiece, isSportsGear: isSportsGear,
+                brandKey: brandKey, knowsStockSizes: knowsStockSizes)
+        }
+    }
+
+    /// Raise this whenever `map` or `ProductFieldMapper` changes what it returns; saved mappings
+    /// are only thrown away then. Mapping again after every build cost seconds on each Xcode run.
+    nonisolated private static let mappingVersion = 3
+
+    nonisolated private static func mappedURL(_ shardCacheName: String) -> URL? {
+        cacheFolder?.appendingPathComponent("\(shardCacheName).mapped-\(mappingVersion)")
+    }
+
     /// Mapping is the slow part of loading the catalog, so it runs on several cores while the
     /// user waits on the shopping screen. The result keeps the items' order.
-    nonisolated private static func mapConcurrently(_ items: [ShopCatalogItem], storeNames: [String: String]) async -> [ShopProduct] {
+    nonisolated private static func mapConcurrently(_ items: [ShopCatalogItem], storeNames: [String: String],
+        known: [String: ShopProduct] = [:]) async -> [ShopProduct] {
         let chunkSize = 400
         let ranges = stride(from: 0, to: items.count, by: chunkSize).map { $0..<min($0 + chunkSize, items.count) }
         return await withTaskGroup(of: (Int, [ShopProduct]).self, returning: [ShopProduct].self) { group in
             for (offset, range) in ranges.enumerated() {
                 group.addTask(priority: .userInitiated) {
-                    (offset, items[range].compactMap { ShopCatalogService.map($0, storeName: storeNames[$0.store] ?? $0.store) })
+                    (offset, items[range].compactMap { item in
+                        let storeName = storeNames[item.store] ?? item.store
+                        if let old = known[item.id], item.available != false, hasSameDescription(item, old.item) {
+                            return MappedProduct(old).product(item, storeName: storeName)
+                        }
+                        return ShopCatalogService.map(item, storeName: storeName)
+                    })
                 }
             }
             var parts = [[ShopProduct]](repeating: [], count: ranges.count)
             for await (offset, products) in group { parts[offset] = products }
             return parts.flatMap { $0 }
         }
+    }
+
+    /// Everything `map` reads apart from the price and the check date.
+    nonisolated private static func hasSameDescription(_ a: ShopCatalogItem, _ b: ShopCatalogItem) -> Bool {
+        a.title == b.title && a.color == b.color && a.brand == b.brand && a.url == b.url && a.gender == b.gender
+            && a.sizes == b.sizes && a.inStockSizes == b.inStockSizes && a.material == b.material
+            && a.categoryPath == b.categoryPath && a.description == b.description
     }
 
     /// The hash is part of the cached name, so a file on disk always matches its index entry.
@@ -345,7 +490,17 @@ final class ShopCatalogService: ObservableObject {
         return data
     }
 
+    private func applyPart(_ catalog: MappedCatalog) {
+        // Never replace more products with fewer when an interrupted first load starts over.
+        guard catalog.products.count > products.count else { return }
+        apply(catalog)
+        isPartial = true
+    }
+
     private func apply(_ catalog: MappedCatalog) {
+        isPartial = false
+        storeNames = catalog.storeNames
+        productsByID = catalog.byID
         products = catalog.products
         catalogGeneratedAt = catalog.generatedAt
         revision += 1
@@ -354,6 +509,15 @@ final class ShopCatalogService: ObservableObject {
     private struct MappedCatalog: Sendable {
         let products: [ShopProduct]
         let generatedAt: Date?
+        let storeNames: [String: String]
+        let byID: [String: ShopProduct]
+
+        init(products: [ShopProduct], generatedAt: Date?) {
+            self.products = products
+            self.generatedAt = generatedAt
+            storeNames = Dictionary(products.map { ($0.item.store, $0.storeName) }, uniquingKeysWith: { first, _ in first })
+            byID = Dictionary(products.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
     }
 
     /// Resolve/create the cache directory only inside the disk workers.
@@ -399,6 +563,8 @@ final class ShopCatalogService: ObservableObject {
 
     nonisolated static func catalogDate(_ raw: String?) -> Date? {
         guard let raw else { return nil }
+        // Building a formatter for every product was a third of the mapping time.
+        if let date = try? Date(raw, strategy: .iso8601) { return date }
         let formatter = ISO8601DateFormatter()
         if let date = formatter.date(from: raw) { return date }
         formatter.formatOptions.insert(.withFractionalSeconds)
@@ -426,12 +592,19 @@ final class ShopCatalogService: ObservableObject {
         )
         // Without a category there is nothing to compare against the wardrobe.
         // Broad store navigation can include several departments; the item's own title wins.
-        guard let category = ProductFieldMapper.mapCategory(path: "", title: title) ?? product.category else { return nil }
-        let itemType = ProductFieldMapper.mapItemType(path: "", title: title, category: category)
+        // "Trench coat with a belt" is a coat: what comes before "with" names the product.
+        let name = title.components(separatedBy: " עם ")[0]
+        // A bag or a watch by "… POLO" is not a polo shirt.
+        let isBagOrWatch = ["תיק", "שעון", "ארנק"].contains(name.split(separator: " ").first.map(String.init) ?? "")
+        guard let category = isBagOrWatch ? .accessory : ProductFieldMapper.mapCategory(path: "", title: name)
+            ?? ProductFieldMapper.mapCategory(path: "", title: title) ?? product.category else { return nil }
+        let itemType = ProductFieldMapper.mapItemType(path: "", title: name, category: category)
+            ?? ProductFieldMapper.mapItemType(path: "", title: title, category: category)
             ?? product.itemType.flatMap { category.itemTypes.contains($0) ? $0 : nil }
+        guard !sizesContradict(category, sizes: item.sizes ?? []) else { return nil }
         let explicitStyles = ProductFieldMapper.mapStyles([title, item.description, item.categoryPath].compactMap { $0 }.joined(separator: " "))
         let styleTags = explicitStyles.isEmpty
-            ? (itemType.flatMap { ItemTypeDefaults.defaults(for: $0)?.styleTags } ?? [])
+            ? defaultStyles(itemType, title: title)
             : explicitStyles
         func mapSizes(_ raw: [String]?) -> [SizeOption] {
             var seen = Set<SizeOption>()
@@ -445,17 +618,41 @@ final class ShopCatalogService: ObservableObject {
             title: product.title ?? title,
             category: category,
             itemType: itemType,
-            colors: product.colors,
+            colors: product.colors.isEmpty && itemType == .jeans ? [.denim] : product.colors,
             materials: product.materials,
-            fit: product.fit,
+            fit: ProductFieldMapper.mapFitInTitle(title) ?? product.fit,
             pattern: product.pattern,
             styleTags: styleTags,
             audience: classifyAudience(item, title: title, url: url),
             imageURL: imageURLs.first,
             inStockSizes: mapSizes(item.inStockSizes),
             allSizes: mapSizes(item.sizes),
-            fetchedAt: catalogDate(item.fetchedAt)
+            fetchedAt: catalogDate(item.fetchedAt),
+            isEverydayPiece: isEverydayPiece(title),
+            isSportsGear: isSportsGear(title),
+            brandKey: item.brand.map(BrandStore.normalizeBrandKey) ?? "",
+            knowsStockSizes: (item.inStockSizes ?? []).allSatisfy { ProductFieldMapper.mapSize($0, category: category) != nil }
         )
+    }
+
+    /// Trousers default to business in the wardrobe; a shop also sells track and corduroy pants.
+    nonisolated private static func defaultStyles(_ type: ItemType?, title: String) -> [StyleTag] {
+        guard let type else { return [] }
+        if type == .trousers {
+            let text = ProductFieldMapper.normalize(title)
+            let isTailored = ["מחויט", "אלגנט", "חליפה", "tailored", "suit", "pleated"].contains { text.contains($0) }
+            return [isTailored ? .business : .casual]
+        }
+        return ItemTypeDefaults.defaults(for: type)?.styleTags ?? []
+    }
+
+    /// "Vest with a belt" reads as a belt, but nobody sells a belt from XS to XL. Better to leave
+    /// the product out than to offer clothes as shoes or accessories.
+    nonisolated private static func sizesContradict(_ category: Category, sizes: [String]) -> Bool {
+        guard category == .shoes || category == .accessory else { return false }
+        let clothing: Set<String> = ["XXS", "XS", "S", "M", "L", "XL", "XXL", "2XL"]
+        let found = Set(sizes.map { $0.uppercased() }).intersection(clothing)
+        return category == .shoes ? found.count >= 3 : found.count >= 5 || (found.count >= 4 && found.contains("XS"))
     }
 
     nonisolated private static func isWebURL(_ url: URL) -> Bool {
@@ -524,7 +721,7 @@ final class ShopCatalogService: ObservableObject {
     ]
 
     nonisolated private static let nonWearablePattern = CompiledPattern(
-        #"\b(gift card|perfume|fragrance|cosmetics?|makeup|shampoo|conditioner|candle|phone case|airpods case|water bottle|bedding|towel|shoe cleaner|shoe care)\b|בושם|בשמים|קוסמטיקה|איפור|שמפו|מרכך שיער|מצעים|מגבת|מגבות|בקבוק שתיה|כיסוי לטלפון|גיפט קארד"#)
+        #"\b(gift card|perfume|fragrance|cosmetics?|makeup|shampoo|conditioner|candle|phone case|airpods case|water bottle|bedding|towel|shoe cleaner|shoe care)\b|בושם|בשמים|קוסמטיקה|איפור|שמפו|מרכך שיער|מצעים|מגבת|מגבות|בקבוק שתיה|כיסוי לטלפון|גיפט קארד|אגרטל|שפתון|שפתיים|מסקרה|סרום|קרם (?:לחות|פנים|ידיים|גוף|עיניים|הגנה)|נר ריחני|מחזיק מפתחות"#)
 
     nonisolated private static func isChildrensItem(_ item: ShopCatalogItem, title: String) -> Bool {
         func mentionsChildren(_ raw: String?) -> Bool {
@@ -536,6 +733,20 @@ final class ShopCatalogService: ObservableObject {
         // decides only for products the retailer did not label for adults.
         let adultLabels: Set<String> = ["men", "women", "unisex"]
         return !adultLabels.contains(item.gender?.lowercased() ?? "") && mentionsChildren(item.categoryPath)
+    }
+
+    /// Made for the slope or the pitch, whatever its category says.
+    nonisolated private static func isSportsGear(_ title: String) -> Bool {
+        let words = Set(title.lowercased().split { !$0.isLetter }.map(String.init))
+        return !words.isDisjoint(with: ["ski", "סקי", "snowboard", "סנובורד", "football", "agpro", "fg", "phantom", "mercurial", "tiempo", "predator", "כדורגל", "כדורסל", "running", "ריצה",
+            "ריצת", "אימון", "אימונים", "טניס", "יוגה", "טיולים", "שטח", "training", "tennis", "yoga", "gym", "dri"])
+    }
+
+    /// Underwear, nightwear, swimwear and sets are not pieces to build a look around.
+    nonisolated private static func isEverydayPiece(_ title: String) -> Bool {
+        let text = ProductFieldMapper.normalize(title)
+        return !["תחתונ", "תחתון", "מחטב", "בוקסר", "חזיי", "חזית ספורט", "פיג'מ", "הלבשה תחתונה", "גרבי", "נעלי בית", "בגד ים", "בגדי ים", "ביקיני", "underwear",
+            "boxer", "bikini", "swim", "pajama", "socks"].contains { text.contains($0) } && !text.hasPrefix("סט ")
     }
 
     nonisolated private static func isNonWearable(_ title: String) -> Bool {

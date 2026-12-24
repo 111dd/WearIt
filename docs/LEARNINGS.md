@@ -6,6 +6,46 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
+## 2026-12-24 — Owning a lot of something is taste, not a reason against it
+- **Did:** `redundancy` in `PurchaseScorer` counts only repeats of type, color and brand; `colorHabit`, `brandLove`, `typeFamilies`, `inSeason`; category costs in `diversified` follow the wardrobe.
+- **Why:** with many similar items the old penalty reached its maximum and removed them all. Invented wardrobes of ten items never showed it.
+- **Watch:** test ranking changes with a wardrobe that repeats itself, and compare bought with dismissed products before trusting a list that looks nice.
+
+## 2026-12-24 — Measure the build the user actually runs
+- **Did:** saved mappings keyed by `mappingVersion` only, `ShopCatalogService.loadSaved` after launch, photo queue that fills empty tiles first.
+- **Why:** optimized Mac timings hid that a development build maps the catalog about eight times slower, and that each Xcode run threw the saved mappings away.
+- **Watch:** measure with `-Onone` too. A forgotten `mappingVersion` now leaves old types and colors on screen.
+
+## 2026-12-24 — Shopping was slow to download and blind to Hebrew
+- **Did:** `isPartial` first load by department, parallel downloads, `MappedProduct` files, `hasSameDescription`, `ShopPicksEngine.trigger`, memoized `resolvedDepartment`; wider Hebrew names in `ProductFieldMapper`; `likeness` between colors, look quality, stylist opinion, `idea` and repetition costs in `PurchaseScorer`.
+- **Why:** measured on a Mac with the live catalog (22,000 items): a first load took 65 s because files came one after another and nothing showed until the last; now 1.2 s to the first products and 22 s to all. A later cold start took 0.35 s. Twelve of the first 20 picks for a sample casual wardrobe were near-identical jeans, because every plain match tied at the same score.
+- **Watch:** raise `mappingVersion` when the mapper changes. Never fill the held For You places while `isPartial`. Put only counts and revisions in `trigger`; the full `signature` runs once per rebuild. Color names of three letters must stand alone ("חול" is inside "חולצה"). Sample wardrobes are not Dor's taste: judge quality from his own picks.
+
+## 2026-12-24 — Complete the look, checked against the real catalog
+- **Did:** `PurchaseScorer.completions` (gates of For You, then whole-look score with the product in it), `ShopRankingWorker.complete`, `LookCompletionView`, a planner button; title mapping reads the words before " עם " first, knows "טי שירט" / "חולצת" / "נעלי", and drops shoes and accessories sold in clothing sizes.
+- **Why:** For You answers "what should I buy", not "what does this look need". The first run on real products offered T-shirts as shoes, which types and made-up test data could not show.
+- **Watch:** try mapper or ranking changes on the published catalog (`origin/catalog-data`), not only on sample titles. Completions never change the planned look and are not cached. Same-type swaps are left out on purpose. An empty result is a valid answer, so do not lower `replacementGain` just to fill the screen.
+
+## 2026-12-24 — Stylists are opinions on top of the score
+- **Did:** `Stylist` (JSON in `UserProfile.stylistRaw`), `StylistRules`, `StylistView`, `LookSelection.stylist`, `.stylist` look reason, `PurchaseScorer.Input.stylist`, `replanAllDays` in `.calendarUnderstandingChanged`.
+- **Why:** style choices only reached Shopping, and nothing asked how the user wants to look. Real stylists start from the client's life and existing wardrobe, then bring a point of view.
+- **Watch:** the bonus goes into `rank`, never into `lookScore` (the taste exam compares logged scores). No stylist chosen means the old ranking. The department lives only in `shoppingPreferences.department`; it is whose clothes to style with, not a gender field, and it never hides owned pieces. Characters are ways of dressing: no real people's names. Tables in `StylistRules` are built once on purpose.
+
+## 2026-12-24 — Taste model that has to earn its place
+- **Did:** `TasteFeatures`, `TasteModel`, `TasteTrial`, `TasteModelStore`, `LookSelection` (rotation, curiosity), `TasteQuestion`, `TasteInsight`, `TasteInsightsView`; `ScoredLook.rank` and an optional `selection` in `rankLooks` / `suggestOutfit`; `.compared` decisions; `TasteModelTests`.
+- **Why:** the old weights learn single traits, once per event, with no idea of context, pairs or how unsure they are. In simulated users the new model was ahead for 45% of clear tastes after 120 days, 90% of strong ones, and 4-8% with no taste at all, so an early "still learning" is expected.
+- **Watch:** never put the taste bonus or rotation inside `combinedScore` or `lookScore`: the logged score is the baseline of the exam. Pass `selection` only where the planner picks a look (not Style Swipe, trips or change advice). A new `LookDecision.Kind` must be handled in `TasteModel.examples`. Feature names are stored in the saved model and in the muted list, so renaming one orphans old corrections. Warmth feedback is not taste. Real accuracy is unknown until Dor has enough logged choices.
+
+## 2026-12-24 — Look choices are logged as training data
+- **Did:** `LookDecision` (values only), `DecisionLog` (append-only JSON lines in Application Support), `LookDecisionRecorder`, wired in the planner, calendar, wardrobe, widget and Style Swipe; rewrote `RecommendationHitRate`; added `TastePredictionTest`; export `schemaVersion` 4 with `lookDecisions`.
+- **Why:** the model learned from each event once and the context was lost, so a new model could be neither trained nor compared. The old hit rate counted "love" as worn and ignored refreshes.
+- **Watch:** record before `learn…` and before love scores or wear dates change, or the saved score already holds the answer. Any new way to change, judge or wear a look needs a `recordDecision` call. Swaps always follow the model's own top pick, so test picks only against the other offered pieces. Unknown weather is stored as nil, not 20°. The log is per device and is not synced.
+
+## 2026-12-24 — Permission prompts live in InfoPlist.strings
+- **Did:** EN/HE text for camera, location, photo library and add-to-photos in both `InfoPlist.strings`; `NSPhotoLibraryAddUsageDescription` in `Info.plist`.
+- **Why:** the defaults in the build settings are Hebrew, and only the calendar prompts were localized. The share sheets offer "Save Image", which needs the add-to-photos text.
+- **Watch:** a new permission needs its key in `Info.plist` or the build settings plus text in both `InfoPlist.strings`; the strings alone do not declare it.
+
 ## 2026-12-24 — No invented weather, and Open-Meteo hours parse
 - **Did:** `ForecastService` falls back to Open-Meteo (`OpenMeteoProvider`), then `isUnavailable`; `WeatherCenter.isForecastUnavailable` drives a line on the day card; `SeasonalTemperature` replaces the fixed 20° planning default; `WeatherService.hourlyDates`; key removed from `project.pbxproj`.
 - **Why:** a WeatherKit or location failure showed random temperatures and rain as if real. `ISO8601DateFormatter` rejects Open-Meteo's local "yyyy-MM-ddTHH:mm" times, so every hour was dropped and only the current weather was used.

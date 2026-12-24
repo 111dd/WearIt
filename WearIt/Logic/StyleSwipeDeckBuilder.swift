@@ -211,6 +211,18 @@ enum StyleSwipeDeckBuilder {
         modelContext: ModelContext
     ) {
         let recommender = AIRecommender.shared
+        // Logged first, so the saved score is the model's guess and not its answer.
+        LookDecisionRecorder.record(
+            verdict == .pass ? .swipeDisliked : .swipeLiked,
+            source: .styleSwipe,
+            look: Dictionary(card.garments.map { (OutfitSlot.from(garment: $0), $0.id) }, uniquingKeysWith: { first, _ in first }),
+            plannedDate: ctx.now,
+            ctx: ctx,
+            weatherKnown: false,
+            scores: true,
+            garment: { id in card.garments.first { $0.id == id } },
+            modelContext: modelContext
+        )
         recommender.learnLook(
             card.garments,
             reward: verdict.reward,

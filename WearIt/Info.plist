@@ -19,6 +19,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>WearIt saves a look image to your photos when you choose to.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>

@@ -14,21 +14,21 @@ enum ProductFieldMapper {
         // Scored phrases — longer / more specific wins within each bucket.
         let shoesScore = score(haystack, [
             "footwear", "sneaker", "loafer", "sandal", "boot", "heel", "shoe",
-            "נעליים", "סניקרס", "מגפיים", "סנדלים"
+            "נעליים", "נעלי", "כפכפי", "כפכפים", "סניקרס", "מגפיים", "מגפי", "מגפוני", "סנדלים", "סנדלי", "לואפר", "מוקסין", "בלרינ"
         ])
         let outerScore = score(haystack, [
             "outerwear", "raincoat", "windbreaker", "puffer", "parka", "blazer", "jacket", "coat",
-            "מעיל", "גקט", "ג'קט", "בלייזר"
+            "מעיל", "גקט", "ג'קט", "ז'קט", "בלייזר", "טרנץ", "פרקה"
         ])
         let topScore = max(onePieceType(inNormalized: haystack) == nil ? 0 : 9, score(haystack, [
             "t-shirt", "tshirt", "tshirts", "knit shirt", "crew neck", "short sleeve", "long sleeve",
             "blouse", "cardigan", "sweater", "hoodie", "polo", "tank", "shirt", "shirts", "top", "tee", "vest",
-            "טי שרט", "טי-שרט", "טישרט", "טישירט", "חולצה", "חולצות", "גופיה", "קפוצון", "סווטשירט", "סוודר", "פולו"
-        ]))
+            "טי שרט", "טי-שרט", "טי שירט", "טי-שירט", "טישרט", "טישירט", "חולצה", "חולצת", "חולצות", "גופיה", "גופייה", "גופיית", "קפוצון", "קפוצ'ון", "סווטשירט", "סוויטשירט", "סוודר", "פולו", "קרדיגן"
+        ]), bareTopName(haystack) ? 4 : 0)
         let bottomScore: Int = {
             let phrases = [
                 "sweatpant", "legging", "trouser", "jogger", "chino", "skirt", "jean", "jeans", "pant", "pants", "bottom", "shorts",
-                "מכנסיים", "מכנסי", "ג'ינס", "גינס", "שורט", "חצאית", "טייץ", "טרנינג"
+                "מכנסיים", "מכנסי", "מכנס", "ג'ינס", "גינס", "ג'וגר", "ברמודה", "שורט", "חצאית", "טייץ", "טרנינג"
             ]
             if standaloneShorts(haystack) {
                 return max(score(haystack, phrases), 8)
@@ -71,47 +71,47 @@ enum ProductFieldMapper {
     // MARK: - Item type
 
     private static let itemTypeKeywords: [(ItemType, [String])] = [
-        (.tshirt, ["t-shirt", "tshirt", "tshirts", "crew neck", "tee ", " tee", "טי שרט", "טי-שרט", "טישרט", "טישירט"]),
+        (.tshirt, ["t-shirt", "tshirt", "tshirts", "crew neck", "tee ", " tee", "טי שרט", "טי-שרט", "טי שירט", "טי-שירט", "חולצת טי", "טישרט", "טישירט"]),
         (.polo, ["polo", "פולו"]),
-        (.shirt, ["dress shirt", "button-down", "button down", "oxford shirt", "knit shirt", "חולצה מכופתרת", "shirts"]),
+        (.shirt, ["dress shirt", "button-down", "button down", "oxford shirt", "poplin shirt", "linen shirt", "knit shirt", "חולצה מכופתרת", "מכופתרת", "shirts"]),
         (.blouse, ["blouse"]),
-        (.tank, ["tank", "sleeveless", "גופיה"]),
-        (.hoodie, ["hoodie", "hooded", "קפוצון"]),
+        (.tank, ["tank", "sleeveless", "גופיה", "גופייה", "גופיית", "סטרפלס"]),
+        (.hoodie, ["hoodie", "hooded", "קפוצון", "קפוצ'ון"]),
         (.cardigan, ["cardigan", "קרדיגן"]),
-        (.sweater, ["sweater", "sweatshirt", "jumper", "pullover", "סוודר", "סריג", "סווטשירט", "סווטשרט"]),
-        (.vest, ["vest"]),
+        (.sweater, ["sweater", "sweatshirt", "jumper", "pullover", "סוודר", "סריג", "סווטשירט", "סוויטשירט", "סווטשרט", "פוטר"]),
+        (.vest, ["vest", "וסט"]),
         (.jeans, ["jean", "jeans", "denim pant", "ג'ינס", "גינס"]),
-        (.chinos, ["chino"]),
+        (.chinos, ["chino", "chinno", "צ'ינו"]),
         (.trousers, ["trouser", "slack", "מכנסיים ארוכים"]),
-        (.shorts, ["shorts", "short pant", "short trouser", "chino short", "jean short", "bermuda", "boardshort", "מכנסיים קצרים", "שורטס"]),
+        (.shorts, ["shorts", "short pant", "short trouser", "chino short", "jean short", "bermuda", "boardshort", "מכנסיים קצרים", "מכנס קצר", "שורטס", "שורט", "ברמודה"]),
         (.skirt, ["skirt", "חצאית"]),
         (.leggings, ["legging", "טייץ"]),
-        (.joggers, ["jogger"]),
-        (.sweatpants, ["sweatpant", "sweat pant", "טרנינג"]),
-        (.sneakers, ["sneaker", "trainer", "running shoe", "סניקרס"]),
-        (.boots, ["boot", "מגף", "מגפיים"]),
-        (.loafers, ["loafer"]),
-        (.sandals, ["sandal", "סנדל"]),
-        (.heels, ["heel", "pump", "עקב"]),
-        (.flats, ["flat"]),
-        (.oxfords, ["oxford"]),
-        (.slippers, ["slipper"]),
-        (.denim_jacket, ["denim jacket", "jean jacket"]),
-        (.raincoat, ["raincoat", "rain coat"]),
-        (.windbreaker, ["windbreaker", "wind breaker"]),
-        (.puffer, ["puffer", "down jacket"]),
-        (.parka, ["parka"]),
+        (.joggers, ["jogger", "ג'וגר"]),
+        (.sweatpants, ["sweatpant", "sweat pant", "טרנינג", "מכנסי פוטר"]),
+        (.sneakers, ["sneaker", "trainer", "running shoe", "סניקרס", "נעלי ספורט", "נעלי ריצה", "נעלי אימון", "נעלי הליכה", "נעלי טניס", "נעלי כדורסל"]),
+        (.boots, ["boot", "מגף", "מגפיים", "מגפי", "מגפוני"]),
+        (.loafers, ["loafer", "לואפר", "מוקסין"]),
+        (.sandals, ["sandal", "סנדל", "כפכפ", "קלוגס", "clog"]),
+        (.heels, ["heel", "pump", "עקב", "נעלי עקב", "סטילטו"]),
+        (.flats, ["flat", "בלרינ", "נעליים שטוחות", "נעלי בובה"]),
+        (.oxfords, ["oxford", "אוקספורד", "נעלי עור אלגנטיות", "נעליים אלגנטיות"]),
+        (.slippers, ["slipper", "נעלי בית"]),
+        (.denim_jacket, ["denim jacket", "jean jacket", "ג'קט ג'ינס", "ז'קט ג'ינס", "ג'קט דנים"]),
+        (.raincoat, ["raincoat", "rain coat", "מעיל גשם"]),
+        (.windbreaker, ["windbreaker", "wind breaker", "מעיל רוח"]),
+        (.puffer, ["puffer", "down jacket", "פאפר", "מעיל פוך"]),
+        (.parka, ["parka", "פרקה"]),
         (.blazer, ["blazer", "בלייזר"]),
-        (.jacket, ["jacket", "גקט", "ג'קט"]),
+        (.jacket, ["jacket", "גקט", "ג'קט", "ז'קט", "בומבר"]),
         (.coat, ["coat", "מעיל"]),
-        (.sunglasses, ["sunglass", "משקפי שמש"]),
+        (.sunglasses, ["sunglass", "משקפי שמש", "משקפי"]),
         (.jewelry, ["jewel", "necklace", "bracelet", "earring", "pendant", "תכשיט", "שרשרת", "צמיד", "עגיל", "טבעת"]),
         (.scarf, ["scarf", "צעיף"]),
         (.belt, ["belt", "חגורה"]),
         (.watch, ["watch", "שעון"]),
         (.bag, ["bag", "backpack", "tote", "תיק"]),
         (.hat, ["hat", "beanie", "כובע"]),
-        (.cap, ["cap", "baseball cap"]),
+        (.cap, ["cap", "baseball cap", "כובע מצחייה", "כובע מצחיה"]),
         (.tie, ["tie", "necktie", "עניבה"])
     ]
 
@@ -128,6 +128,9 @@ enum ProductFieldMapper {
             return onePiece
         }
         if category == .accessory, mentionsRing(haystack) { return .jewelry }
+
+        // "מכנסי צ'ינו קצרים" are shorts first.
+        if category == .bottom, containsBytes(haystack, "מכנס"), path.isEmpty, containsBytes(haystack, "קצר") { return .shorts }
 
         var best: (type: ItemType, score: Int)?
         for (type, keywords) in itemTypeKeywords {
@@ -146,6 +149,14 @@ enum ProductFieldMapper {
 
         if category == .bottom, standaloneShorts(haystack) {
             return .shorts
+        }
+        // Hebrew trousers carry their kind in a separate word: "מכנסי ניילון קצרים".
+        if category == .bottom, containsBytes(haystack, "מכנס") {
+            return containsBytes(haystack, "קצר") ? .shorts : .trousers
+        }
+        if category == .top, bareTopName(haystack) {
+            if containsBytes(haystack, "סריג") { return .sweater }
+            return ["קרופ", "כתף אחת", "קולר", "כתפיות", "סטרפלס", "אימון"].contains { containsBytes(haystack, $0) } ? .tank : .blouse
         }
 
         // Pants without a more specific type — only when "pant" is present (not bare defaults).
@@ -166,6 +177,15 @@ enum ProductFieldMapper {
         standaloneShorts(normalize(haystack))
     }
 
+    /// "טופ" and "סריג" name a top only as a word of their own and with no clearer noun around:
+    /// a laptop bag, a knit hat and a knit skirt contain them too.
+    private static func bareTopName(_ text: String) -> Bool {
+        guard containsBytes(text, "טופ") || containsBytes(text, "סריג") else { return false }
+        let words = text.split { !$0.isLetter && $0 != "'" }
+        return words.contains { $0 == "טופ" || $0 == "סריג" }
+            && !["כובע", "צעיף", "תיק", "חצאית", "מכנס", "נעל", "גרב"].contains { containsBytes(text, $0) }
+    }
+
     /// `text` is already normalized.
     private static func standaloneShorts(_ text: String) -> Bool {
         if containsBytes(text, "shorts") { return true }
@@ -181,24 +201,29 @@ enum ProductFieldMapper {
 
     // MARK: - Colors
 
+    /// Each color's stored name and its name in the app's language, ready for searching.
+    private static let knownColorNames: [(ColorTag, [String])] = ColorTag.allCases.map {
+        ($0, [$0.rawValue, $0.title].map(normalize).filter { !$0.isEmpty })
+    }
+
     static func mapColors(colorField: String?, title: String?) -> [ColorTag] {
         var tokens: [String] = []
         if let colorField, !colorField.isEmpty {
             tokens += splitColorTokens(colorField)
         }
-        if let title {
+        // The shop's own color wins; a title like "Black Label" only helps when there is none.
+        if let title, !tokens.contains(where: { matchColor($0) != nil }) {
             let parts = title.split(separator: "-").map(String.init)
             if let last = parts.last, last.count <= 24 {
                 tokens += splitColorTokens(parts.dropLast().last ?? last)
             }
             // Only append an explicit color token when matchColor would resolve it —
             // avoids flooding with weak title substring hits.
-            for known in ColorTag.allCases {
-                let candidates = [known.rawValue, known.title.lowercased()]
-                if candidates.contains(where: { title.localizedCaseInsensitiveContains($0) }),
-                   let tag = matchColor(known.rawValue) {
-                    tokens.append(tag.rawValue)
-                }
+            let text = normalize(title)
+            let words = Set(text.split { !$0.isLetter })
+            for (tag, names) in knownColorNames
+            where names.contains(where: { $0.count <= 3 ? words.contains(Substring($0)) : containsBytes(text, $0) }) {
+                tokens.append(tag.rawValue)
             }
         }
 
@@ -212,35 +237,38 @@ enum ProductFieldMapper {
         return result
     }
 
+    private static let colorAliases: [(ColorTag, [String])] = [
+        (.black, ["black", "noir", "blac", "שחור"]),
+        (.white, ["white", "ivory", "לבן"]),
+        (.gray, ["gray", "grey", "charcoal", "heather", "silver", "אפור", "פחם", "כסף", "כסוף", "אנטרציט", "נירוסטה", "גרייג"]),
+        (.navy, ["navy", "נייבי", "כחול כהה", "כחול נייבי"]),
+        (.lightBlue, ["light blue", "baby blue", "cornflower", "sky blue", "powder blue", "lightblue", "תכלת", "כחול בהיר", "שמיים בהירים"]),
+        (.blue, ["blue", "cobalt", "royal", "teal", "turquoise", "petrol", "כחול", "טורקיז", "פטרול"]),
+        (.red, ["red", "אדום", "חמרה", "דובדבן"]),
+        (.pink, ["pink", "rose", "ורוד", "פוקסיה", "קורל", "בלאש"]),
+        (.orange, ["orange", "כתום", "אפרסק", "טרה קוטה"]),
+        (.yellow, ["yellow", "gold", "mustard", "צהוב", "זהב", "חרדל", "בננה"]),
+        (.green, ["green", "mint", "ירוק", "מנטה", "ליים"]),
+        (.olive, ["olive", "khaki", "זית", "חאקי", "קמופלאז"]),
+        (.brown, ["brown", "chocolate", "mocha", "camel", "cognac", "havana", "espresso", "חום", "קאמל", "שוקולד", "מוקה", "אספרסו", "קוניאק", "קפה", "אגוז", "ברונזה", "טבק", "קרמל", "דבש"]),
+        (.beige, ["beige", "tan", "sand", "stone", "nude", "taupe", "בז", "אבן", "ניוד", "חול", "טאופ", "לאטה", "גוון גוף"]),
+        (.cream, ["cream", "off-white", "off white", "alabaster", "שמנת", "אוף ווייט", "אופוויט", "אוף וייט", "שנהב", "קרם", "קרים", "פנינה", "חמאה"]),
+        (.burgundy, ["burgundy", "maroon", "wine", "בורדו", "יין", "ארגמן"]),
+        (.purple, ["purple", "violet", "lilac", "lavender", "סגול", "לילך", "לבנדר", "שזיף"]),
+        (.denim, ["denim", "דנים", "ג'ינס", "אינדיגו"]),
+        (.multicolor, ["multi-color", "multicolor", "multi", "מולטי", "צבעוני", "פסים", "משבצות", "משובץ", "מנומר", "נמר", "פרחים", "מודפס"])
+    ]
+
     static func matchColor(_ raw: String) -> ColorTag? {
         let token = normalize(raw)
         guard !token.isEmpty else { return nil }
 
-        let aliases: [(ColorTag, [String])] = [
-            (.black, ["black", "noir", "שחור"]),
-            (.white, ["white", "ivory", "לבן"]),
-            (.gray, ["gray", "grey", "charcoal", "heather", "אפור"]),
-            (.navy, ["navy", "נייבי", "כחול כהה", "כחול נייבי"]),
-            (.lightBlue, ["light blue", "baby blue", "cornflower", "sky blue", "powder blue", "lightblue", "תכלת", "כחול בהיר"]),
-            (.blue, ["blue", "cobalt", "royal", "teal", "כחול"]),
-            (.red, ["red", "אדום"]),
-            (.pink, ["pink", "rose", "ורוד"]),
-            (.orange, ["orange", "כתום"]),
-            (.yellow, ["yellow", "gold", "צהוב"]),
-            (.green, ["green", "ירוק"]),
-            (.olive, ["olive", "khaki", "זית"]),
-            (.brown, ["brown", "chocolate", "mocha", "חום"]),
-            (.beige, ["beige", "tan", "sand", "בז"]),
-            (.cream, ["cream", "off-white", "off white", "שמנת"]),
-            (.burgundy, ["burgundy", "maroon", "wine", "בורדו"]),
-            (.purple, ["purple", "violet", "lilac", "סגול"]),
-            (.denim, ["denim", "דנים"]),
-            (.multicolor, ["multi-color", "multicolor", "multi", "מולטי"])
-        ]
 
         var best: (tag: ColorTag, score: Int)?
-        for (tag, words) in aliases {
-            for word in words where token == word || token.contains(word) {
+        // "חול" (sand) sits inside "חולצה" and "red" inside "tailored": short names must stand alone.
+        let words = Set(token.split { !$0.isLetter })
+        for (tag, aliases) in colorAliases {
+            for word in aliases where word.count <= 3 ? words.contains(Substring(word)) : containsBytes(token, word) {
                 if best == nil || word.count > best!.score {
                     best = (tag, word.count)
                 }
@@ -306,8 +334,8 @@ enum ProductFieldMapper {
         guard let raw else { return [] }
         let text = normalize(raw)
         let aliases: [(StyleTag, [String], [String])] = [
-            (.casual, ["casual"], ["יומיומי", "קזואל", "קז׳ואל"]),
-            (.smart_casual, ["smart casual", "smart-casual"], ["קזואל אלגנט", "קז׳ואל אלגנט"]),
+            (.casual, ["casual"], ["יומיומי", "קזואל", "קז'ואל"]),
+            (.smart_casual, ["smart casual", "smart-casual"], ["קזואל אלגנט", "קז'ואל אלגנט"]),
             (.business, ["business", "officewear"], ["עסקי"]),
             (.formal, ["formal", "black tie"], ["רשמי"]),
             (.sporty, ["sport", "sports", "sporty", "athletic", "activewear"], ["ספורט"]),
@@ -362,6 +390,19 @@ enum ProductFieldMapper {
         ]
         let text = normalize(raw)
         return pairs.first { $0.1.contains(where: { containsBytes(text, $0) }) }?.0
+    }
+
+    /// Single words that are reliable in a product's name but not in a sentence about it.
+    static func mapFitInTitle(_ raw: String) -> FitTag? {
+        if let fit = mapFit(raw) { return fit }
+        let words = Set(normalize(raw).split { !$0.isLetter }.map(String.init))
+        let pairs: [(FitTag, Set<String>)] = [
+            (.oversized, ["oversized"]),
+            (.relaxed, ["relaxed", "loose", "wide", "barrel", "רחב", "רחבה", "רחבים", "משוחררת", "רפויה"]),
+            (.slim, ["slim", "fitted", "tapered", "צמוד", "צמודה", "צרה"]),
+            (.regular, ["straight", "regular", "ישר", "ישרה"])
+        ]
+        return pairs.first { !$0.1.isDisjoint(with: words) }?.0
     }
 
     static func mapSleeve(_ raw: String?) -> SleeveLength? {
@@ -539,7 +580,9 @@ enum ProductFieldMapper {
                 if previousWasSpace { return false }
                 previousWasSpace = true
             } else {
-                guard byte > 0x20, byte < 0x7F, !(0x41...0x5A).contains(byte) else { return false }
+                // Hebrew letters (0xD7 0x90...0xAA) have no case, so they are already normal.
+                let isHebrew = byte == 0xD7 || (0x90...0xAA).contains(byte)
+                guard isHebrew || (byte > 0x20 && byte < 0x7F && !(0x41...0x5A).contains(byte)) else { return false }
                 previousWasSpace = false
             }
         }
@@ -560,7 +603,8 @@ enum ProductFieldMapper {
                 pendingSpace = !result.isEmpty
             } else {
                 if pendingSpace { result.append(" "); pendingSpace = false }
-                result.append(scalar)
+                // Shops write ג'ינס with a geresh or any kind of apostrophe.
+                result.append([0x05F3, 0x2018, 0x2019, 0x00B4, 0x60].contains(scalar.value) ? "'" : scalar)
             }
         }
         return String(result)

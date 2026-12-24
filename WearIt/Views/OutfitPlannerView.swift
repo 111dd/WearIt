@@ -152,6 +152,8 @@ struct OutfitPlannerView: View {
         case addToWardrobe(Category)
         /// "Snap the look": a photo of a worn look for the profile grid.
         case captureLook(dayIndex: Int, lookTime: LookTime)
+        /// Products tried on a planned look.
+        case completeLook(dayIndex: Int, lookTime: LookTime)
 
         var id: String {
             switch self {
@@ -166,6 +168,8 @@ struct OutfitPlannerView: View {
                 return "wardrobe-\(category.rawValue)"
             case .captureLook(let dayIndex, let lookTime):
                 return "capture-\(dayIndex)-\(lookTime.rawValue)"
+            case .completeLook(let dayIndex, let lookTime):
+                return "complete-\(dayIndex)-\(lookTime.rawValue)"
             }
         }
     }
@@ -240,7 +244,9 @@ struct OutfitPlannerView: View {
         let workDays: Set<Int> = replan
             ? Set(cachedCalendarContexts.filter { $0.value.dayOccasion == .work }.keys)
             : []
-        calendarUnderstandingDidChange(replanning: workDays)
+        // "Restyle the coming days" after changing the stylist.
+        let allDays = note.userInfo?["replanAllDays"] as? Bool == true
+        calendarUnderstandingDidChange(replanning: allDays ? Set(boardState.days.indices) : workDays)
         learnOccasionsFromHistory()
     }
 
@@ -367,6 +373,14 @@ struct OutfitPlannerView: View {
                 isEvening: lookTime == .evening,
                 garmentIDs: OutfitSlot.allCases.compactMap { slots[$0]?.garmentID }
             )
+        case .completeLook(let dayIndex, let lookTime):
+            LookCompletionView(look: PurchaseScorer.PlannedLookRequest(
+                garmentIDs: OutfitSlot.displayOrder.compactMap { assignmentIDs(dayIndex: dayIndex, lookTime: lookTime)[$0] },
+                date: boardState.days[dayIndex].date,
+                isEvening: lookTime == .evening,
+                ctx: recoContext(for: dayIndex, isEvening: lookTime == .evening),
+                hasWeather: forecastForLook(dayIndex: dayIndex, isEvening: lookTime == .evening) != nil
+            ))
         }
     }
 
@@ -983,6 +997,7 @@ struct OutfitPlannerView: View {
                     AnyView(Group {
                         if !isCollapsed, !state.assignedGarmentIDs.isEmpty {
                             lookInsightRow(for: dayIndex, reasons: reasons)
+                            if !isWornToday { completeLookButton(dayIndex: dayIndex, lookTime: .day) }
                             if isDetailsExpanded(dayIndex) {
                                 dayDetailsSection(for: dayIndex, reasons: reasons)
                                     .transition(.opacity)
@@ -2017,10 +2032,19 @@ struct OutfitPlannerView: View {
                 combination: cachedCombination,
                 favoriteColors: favoriteColors,
                 now: state.date,
-                placeName: dressedPlaceName(for: dayIndex, isEvening: false)
+                placeName: dressedPlaceName(for: dayIndex, isEvening: false),
+                taste: tasteReason(garments, dayIndex: dayIndex),
+                stylist: stylistRules
             ),
             limit: 4
         )
+    }
+
+    /// Only while the model really shapes the looks; otherwise it wouldn't be a reason.
+    private func tasteReason(_ garments: [Garment], dayIndex: Int) -> TasteInsight? {
+        guard let scorer = tasteScorer(ctx: recoContext(for: dayIndex), onlyActive: true) else { return nil }
+        let vector = scorer.vector(garments)
+        return TasteInsight.all(from: scorer.model).first { $0.isLiked && (vector[$0.name] ?? 0) > 0 }
     }
 
     private func reasonText(_ reason: LookReasonBuilder.Reason) -> String {
@@ -2047,6 +2071,10 @@ struct OutfitPlannerView: View {
             return format("look_reason_favorite_format", title(id))
         case .rotation(let id, let days):
             return format("look_reason_rotation_format", title(id), days)
+        case .taste(let insight):
+            return format("look_reason_taste_format", insight.text)
+        case .stylist(let character, let note):
+            return format("stylist_reason_format", character.title, NSLocalizedString("stylist_note_\(note.rawValue)", comment: ""))
         case .provenPair:
             return String(localized: "look_reason_proven_pair")
         case .palette(let palette):
@@ -2078,6 +2106,8 @@ struct OutfitPlannerView: View {
         case .habit: return "checkmark.seal"
         case .favorite: return "star"
         case .rotation: return "arrow.counterclockwise"
+        case .taste: return "brain"
+        case .stylist(let character, _): return character.icon
         case .provenPair: return "link"
         case .palette: return "swatchpalette"
         case .balancedProportions: return "figure.stand"
@@ -2572,6 +2602,7 @@ struct OutfitPlannerView: View {
             boardState.days[dayIndex].setGarment(suggestion.betterGarmentID, for: destination)
             synchronizeEveningLinks(forDay: dayIndex)
         }
+        recordDecision(.acceptedAdvice, dayIndex: dayIndex, lookTime: suggestion.lookTime, before: exposurePrevious)
         persistDayPlan(dayIndex)
         DS.haptic(0.4)
     }
@@ -2904,7 +2935,7 @@ struct OutfitPlannerView: View {
                 }
                 ForEach(Array(alternatives)) { candidate in
                     Button {
-                        applyQuickSwap(candidate, target: target, replacedID: currentID)
+                        applyQuickSwap(candidate, target: target, replacedID: currentID, offered: alternatives.map(\.id))
                     } label: {
                         DSGarmentThumbnail(candidate, size: .small)
                     }
@@ -2916,9 +2947,10 @@ struct OutfitPlannerView: View {
         }
     }
 
-    private func applyQuickSwap(_ garment: Garment, target: SlotTarget, replacedID: UUID?) {
+    private func applyQuickSwap(_ garment: Garment, target: SlotTarget, replacedID: UUID?, offered: [UUID]) {
         let destination = placementSlot(for: garment, requestedSlot: target.slot)
         guard canPlace(garment, in: destination, dayIndex: target.dayIndex, lookTime: target.lookTime) else { return }
+        let before = assignmentIDs(dayIndex: target.dayIndex, lookTime: target.lookTime)
         DS.haptic(0.4)
         withAnimation(reduceMotion ? nil : DS.Animation.standard) {
             clearStructuralConflicts(for: destination, dayIndex: target.dayIndex, lookTime: target.lookTime)
@@ -2930,6 +2962,7 @@ struct OutfitPlannerView: View {
             }
             quickSwapTarget = nil
         }
+        recordDecision(.userSwap, dayIndex: target.dayIndex, lookTime: target.lookTime, before: before, offered: offered)
         if let replacedID {
             recordReplacement(
                 dayIndex: target.dayIndex,
@@ -3043,6 +3076,7 @@ struct OutfitPlannerView: View {
                 // recordWorn updates the existing planner event in place; it does not delete history.
                 confirmWorn(dayIndex: dayIndex)
             } else {
+                recordDecision(.worn, dayIndex: dayIndex, lookTime: .evening)
                 WearHistoryService.recordWorn(
                     date: boardState.days[dayIndex].date,
                     garmentIDs: boardState.days[dayIndex].eveningAssignedGarmentIDs,
@@ -3085,6 +3119,11 @@ struct OutfitPlannerView: View {
         guard dayIndex < boardState.days.count else { return }
         let date = boardState.days[dayIndex].date
         let plan = DayPlanService.shared.planFor(date: date, context: context)
+        if status == .notWorn {
+            recordDecision(.notWorn, dayIndex: dayIndex, lookTime: lookTime)
+        } else if status != .worn, lookWearStatus(dayIndex: dayIndex, lookTime: lookTime) == .worn {
+            recordDecision(.wearCleared, dayIndex: dayIndex, lookTime: lookTime)
+        }
         switch lookTime {
         case .day:
             boardState.days[dayIndex].dayLookWearStatus = status
@@ -3304,7 +3343,22 @@ struct OutfitPlannerView: View {
                 swipeableOutfitRow(dayIndex: dayIndex, lookTime: .evening)
             }
             availabilityHintsView(for: dayIndex, lookTime: .evening)
+            if !boardState.days[dayIndex].eveningAssignedGarmentIDs.isEmpty,
+               lookWearStatus(dayIndex: dayIndex, lookTime: .evening) != .worn {
+                completeLookButton(dayIndex: dayIndex, lookTime: .evening)
+            }
         }
+    }
+
+    private func completeLookButton(dayIndex: Int, lookTime: LookTime) -> some View {
+        Button {
+            DS.haptic(0.35)
+            activeSheet = .completeLook(dayIndex: dayIndex, lookTime: lookTime)
+        } label: {
+            Label(String(localized: "complete_look_title"), systemImage: "bag.badge.plus")
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .buttonStyle(PlannerSuggestionActionStyle())
     }
 
     private func addEveningLookButton(dayIndex: Int) -> some View {
@@ -3733,7 +3787,11 @@ struct OutfitPlannerView: View {
     /// Clearing a day must reach storage: without it `hydrateFromPlans`
     /// (launch, or any wardrobe change) brings the old look straight back.
     private func clearDay(_ dayIndex: Int) {
+        let before = LookTime.allCases.map { ($0, assignmentIDs(dayIndex: dayIndex, lookTime: $0)) }
         boardState.clearDay(dayIndex)
+        for (lookTime, look) in before {
+            recordDecision(.removed, dayIndex: dayIndex, lookTime: lookTime, before: look)
+        }
         persistDayPlan(dayIndex, immediate: true)
     }
 
@@ -3851,6 +3909,9 @@ struct OutfitPlannerView: View {
             return false
         }
         
+        let sourceBefore = assignmentIDs(dayIndex: item.sourceDayIndex, lookTime: item.lookTime)
+        let targetBefore = assignmentIDs(dayIndex: targetDay, lookTime: lookTime)
+
         // Perform swap
         let success: Bool = withAnimation(DS.Animation.fast) {
             let legacyOnePiece = item.sourceSlot == .top && (
@@ -3894,6 +3955,10 @@ struct OutfitPlannerView: View {
             for index in Set([item.sourceDayIndex, targetDay]) {
                 // The board swap can remove a day slot that was linked to evening.
                 synchronizeEveningLinks(forDay: index)
+            }
+            recordDecision(.moved, dayIndex: item.sourceDayIndex, lookTime: item.lookTime, before: sourceBefore)
+            if item.sourceDayIndex != targetDay || item.lookTime != lookTime {
+                recordDecision(.moved, dayIndex: targetDay, lookTime: lookTime, before: targetBefore)
             }
             DS.haptic(0.3)
             persistPlans(for: [item.sourceDayIndex, targetDay])
@@ -4094,7 +4159,8 @@ struct OutfitPlannerView: View {
                 modelContext: context,
                 excludedIDs: excludedMerged,
                 penalizedIDs: crossDay.soft,
-                target: target
+                target: target,
+                selection: lookSelection(for: dayIndex, ctx: ctx, allowsCuriosity: false)
             ).first?.garments ?? []
         } else {
             outfit = AIRecommender.shared.suggestOutfit(
@@ -4102,7 +4168,8 @@ struct OutfitPlannerView: View {
                 ctx: ctx,
                 modelContext: context,
                 excludedIDs: excludedMerged,
-                penalizedIDs: crossDay.soft
+                penalizedIDs: crossDay.soft,
+                selection: lookSelection(for: dayIndex, ctx: ctx, allowsCuriosity: false)
             )
         }
         
@@ -4124,6 +4191,15 @@ struct OutfitPlannerView: View {
         }
 
         synchronizeEveningLinks(forDay: dayIndex)
+        if !exposurePrevious.isEmpty {
+            let kind: LookDecision.Kind
+            switch variation {
+            case .similar?: kind = .refreshedSimilar
+            case .different?: kind = .refreshedDifferent
+            case nil: kind = .refreshed
+            }
+            recordDecision(kind, dayIndex: dayIndex, lookTime: .day, before: exposurePrevious)
+        }
 
         boardState.days[dayIndex].regenVersion += 1
         persistDayPlan(dayIndex)
@@ -4155,7 +4231,11 @@ struct OutfitPlannerView: View {
         guard boardState.days[dayIndex].useEveningLook else { return false }
 
         let previousIDs = Set(boardState.days[dayIndex].eveningAssignedGarmentIDs)
+        let previousLook = assignmentIDs(dayIndex: dayIndex, lookTime: .evening)
         generateEveningOutfit(for: dayIndex, rotate: true)
+        if !previousLook.isEmpty {
+            recordDecision(.refreshed, dayIndex: dayIndex, lookTime: .evening, before: previousLook)
+        }
         let nextIDs = Set(boardState.days[dayIndex].eveningAssignedGarmentIDs)
         let didChange = previousIDs != nextIDs
         if !didChange, !previousIDs.isEmpty {
@@ -4228,6 +4308,34 @@ struct OutfitPlannerView: View {
               previous != assignmentIDs(dayIndex: dayIndex, lookTime: lookTime),
               let snapshot = exposureSnapshot(dayIndex: dayIndex, lookTime: lookTime, origin: origin) else { return }
         ExposureLog.shared.rememberOrigin(snapshot, session: ExposureLog.shared.sessionToken())
+    }
+
+    /// Logs a choice for the taste model. `before` is the look the user reacted to; for a
+    /// change, the look on the board now is what came out of it. Call before learning.
+    private func recordDecision(_ kind: LookDecision.Kind, dayIndex: Int, lookTime: LookTime,
+                                before: [OutfitSlot: UUID]? = nil, offered: [UUID] = [],
+                                source: LookDecision.Source = .planner) {
+        guard boardState.days.indices.contains(dayIndex) else { return }
+        let day = boardState.days[dayIndex]
+        let current = assignmentIDs(dayIndex: dayIndex, lookTime: lookTime)
+        let isEvening = lookTime == .evening
+        let ctx = recoContext(for: dayIndex, isEvening: isEvening)
+        LookDecisionRecorder.record(
+            kind, source: source,
+            look: before ?? current,
+            result: kind.changesLook ? current : nil,
+            offered: offered,
+            plannedDate: day.date,
+            ctx: ctx,
+            weatherKnown: day.overrides.temperatureC != nil || forecastForLook(dayIndex: dayIndex, isEvening: isEvening) != nil,
+            scores: true,
+            curious: ctx.profileID.map {
+                LookCuriosity.isCurious(profileID: $0, day: LookExposure.dayKey(day.date, timeZone: .current),
+                                        lookTime: lookTime, occasion: ctx.occasionKind)
+            },
+            garment: { garment(for: $0) },
+            modelContext: context
+        )
     }
 
     private func assignmentIDs(dayIndex: Int, lookTime: LookTime) -> [OutfitSlot: UUID] {
@@ -4439,14 +4547,67 @@ struct OutfitPlannerView: View {
         let day = boardState.days[dayIndex]
         let pairedIDs = lookTime == .evening ? day.eveningAssignedGarmentIDs : day.assignedGarmentIDs
         let paired = pairedIDs.compactMap { id in allGarments.first { $0.id == id } }
-        let ranked = AIRecommender.shared.suggest(
+        var ranked = AIRecommender.shared.rankedSuggestions(
             from: base,
             k: min(12, max(base.count, 1)),
             ctx: ctx,
             modelContext: context,
             pairedWith: paired
         )
-        return ranked.isEmpty ? base : ranked
+        let taste = tasteScorer(ctx: ctx, onlyActive: true)
+        let stylist = stylistRules
+        if taste != nil || stylist != nil {
+            // The piece's share of the look, plus what taste and the stylist say about the look.
+            let others = paired.filter { OutfitSlot.from(garment: $0) != slot }
+            let order = Dictionary(uniqueKeysWithValues: ranked.map { entry in
+                (entry.garment.id, TasteModel.lookShare(itemScore: entry.score, pieces: others.count + 1)
+                    + (taste?.bonus(others + [entry.garment]) ?? 0)
+                    + (stylist?.bonus(others + [entry.garment], occasion: ctx.occasionKind, learned: taste != nil) ?? 0))
+            })
+            ranked.sort { order[$0.garment.id, default: 0] > order[$1.garment.id, default: 0] }
+        }
+        return ranked.isEmpty ? base : ranked.map(\.garment)
+    }
+
+    // MARK: - Taste, variety and curiosity
+
+    /// The user's taste model for this context, or nil. Outside its own ranking role it is
+    /// still useful to know what hasn't been learned yet.
+    private func tasteScorer(ctx: RecoContext, onlyActive: Bool) -> TasteModel.Scorer? {
+        guard let entry = TasteModelStore.shared.entry(profileID: ctx.profileID),
+              entry.isActive || !onlyActive,
+              entry.model.exampleCount >= LookCuriosity.minimumExamples else { return nil }
+        let now = Date()
+        return TasteModel.Scorer(
+            model: entry.model,
+            // Where the forecast is missing `ctx` holds an assumed temperature; close enough for ranking.
+            context: LookDecisionRecorder.context(ctx, weatherKnown: true),
+            isEvening: ctx.lookTime == .evening
+        ) { LookDecisionRecorder.snapshot($0, now: now, score: nil) }
+    }
+
+    private func lookSelection(for dayIndex: Int, ctx: RecoContext, allowsCuriosity: Bool) -> LookSelection? {
+        guard let profileID = ctx.profileID else { return nil }
+        let date = boardState.days[dayIndex].date
+        let day = LookExposure.dayKey(date, timeZone: .current)
+        let calendar = Calendar.current
+        let cutoff = calendar.date(byAdding: .day, value: -LookRotation.windowDays, to: date) ?? date
+        let worn = wearEvents.filter { $0.date >= cutoff && $0.date <= date }
+            .map { RecentLook(day: LookExposure.dayKey($0.date, timeZone: .current), garmentIDs: Set($0.garmentIDs)) }
+        let isCurious = allowsCuriosity && LookCuriosity.isCurious(
+            profileID: profileID, day: day, lookTime: ctx.lookTime, occasion: ctx.occasionKind)
+        return LookSelection(
+            taste: tasteScorer(ctx: ctx, onlyActive: true),
+            curiosity: isCurious ? tasteScorer(ctx: ctx, onlyActive: false) : nil,
+            rotation: LookRotation(recent: TasteModelStore.shared.recentLooks(profileID: profileID) + worn, targetDay: day),
+            stylist: stylistRules,
+            occasion: ctx.occasionKind
+        )
+    }
+
+    private var stylistRules: StylistRules? {
+        guard let profile = activeProfile, let stylist = profile.stylist else { return nil }
+        return StylistRules(stylist: stylist, department: profile.shoppingPreferences.department)
     }
 
     private func allItemsForSlot(_ slot: OutfitSlot, dayIndex: Int, lookTime: LookTime) -> [AvailabilityService.AvailabilityItem] {
@@ -5099,6 +5260,7 @@ struct OutfitPlannerView: View {
                 // Assignment can also move an unprotected item from another day.
                 for index in boardState.days.indices { synchronizeEveningLinks(forDay: index) }
             }
+            recordDecision(.userSwap, dayIndex: dayIndex, lookTime: lookTime, before: exposurePrevious)
             if let previousID, previousID != garment.id {
                 learnUserChoice(garment, over: previousID, dayIndex: dayIndex, lookTime: lookTime)
             }
@@ -5220,6 +5382,8 @@ struct OutfitPlannerView: View {
 
     private func removeGarmentSlot(dayIndex: Int, slot: OutfitSlot, lookTime: LookTime) {
         guard dayIndex < boardState.days.count else { return }
+        let before = assignmentIDs(dayIndex: dayIndex, lookTime: lookTime)
+        defer { recordDecision(.removed, dayIndex: dayIndex, lookTime: lookTime, before: before) }
         if lookTime == .day {
             removeGarment(dayIndex: dayIndex, slot: slot)
         } else {
@@ -5322,6 +5486,7 @@ struct OutfitPlannerView: View {
                 synchronizeEveningLinks(forDay: dayIndex)
             }
             if !replacingUnavailable, let currentID {
+                recordDecision(.appSwap, dayIndex: dayIndex, lookTime: lookTime, before: exposurePrevious)
                 recordReplacement(
                     dayIndex: dayIndex,
                     replacedID: currentID,
@@ -5421,6 +5586,7 @@ struct OutfitPlannerView: View {
             clearDayLookForWorkClothes(i, removeWears: false)
         }
         let replan = pendingCalendarReplan
+        await TasteModelStore.shared.prepare()
         for i in 0..<boardState.days.count {
             guard !Task.isCancelled else { return }
             generateDayOutfit(dayIndex: i, fillMissingOnly: fillMissingOnly && !replan.contains(i))
@@ -5494,7 +5660,8 @@ struct OutfitPlannerView: View {
             ctx: ctx,
             modelContext: context,
             excludedIDs: excludedMerged,
-            penalizedIDs: crossDay.soft
+            penalizedIDs: crossDay.soft,
+            selection: lookSelection(for: i, ctx: ctx, allowsCuriosity: true)
         )
 
         boardState.setOutfit(forDay: i, garments: outfit, overwriteExisting: !fillMissingOnly)
@@ -5551,7 +5718,8 @@ struct OutfitPlannerView: View {
             ctx: ctx,
             modelContext: context,
             excludedIDs: excludedMerged,
-            penalizedIDs: softPenalizedIDs
+            penalizedIDs: softPenalizedIDs,
+            selection: lookSelection(for: dayIndex, ctx: ctx, allowsCuriosity: !rotate)
         )
 
         setEveningOutfit(forDay: dayIndex, garments: outfit)
@@ -5598,7 +5766,8 @@ struct OutfitPlannerView: View {
             ctx: ctx,
             modelContext: context,
             excludedIDs: excludedMerged,
-            penalizedIDs: softPenalizedIDs
+            penalizedIDs: softPenalizedIDs,
+            selection: lookSelection(for: i, ctx: ctx, allowsCuriosity: true)
         )
 
         setEveningOutfit(forDay: i, garments: outfit)
@@ -5878,7 +6047,8 @@ struct OutfitPlannerView: View {
             modelContext: context,
             excludedIDs: crossDay.hard.union(locked.values),
             penalizedIDs: crossDay.soft,
-            limit: 6
+            limit: 6,
+            selection: lookSelection(for: dayIndex, ctx: ctx, allowsCuriosity: false)
         )
 
         var seen: Set<Set<UUID>> = [Set(current.values)]
@@ -5938,6 +6108,7 @@ struct OutfitPlannerView: View {
             } else {
                 switch command.value {
                 case WidgetCommand.feedbackLoved:
+                    recordDecision(.loved, dayIndex: index, lookTime: .evening, source: .widget)
                     if learnFromPlannerFeedback(dayIndex: index, kind: .loved, reward: 0.92,
                                                 lookTime: .evening, recordsInteraction: false) {
                         for id in selected.values {
@@ -5947,6 +6118,7 @@ struct OutfitPlannerView: View {
                     }
                 case WidgetCommand.feedbackTooCold, WidgetCommand.feedbackTooWarm:
                     let kind: RecommendationFeedbackKind = command.value == WidgetCommand.feedbackTooCold ? .tooCold : .tooWarm
+                    recordDecision(kind == .tooCold ? .tooCold : .tooWarm, dayIndex: index, lookTime: .evening, source: .widget)
                     applyDirectionalFeedback(dayIndex: index, kind: kind, lookTime: .evening, recordsInteraction: false)
                 default: break
                 }
@@ -5970,6 +6142,12 @@ struct OutfitPlannerView: View {
         let previousRating = boardState.days[dayIndex].feedback
         guard previousRating != rating else { return }
         DS.haptic(0.5)
+        let source: LookDecision.Source = recordsInteraction ? .planner : .widget
+        if rating == .loved {
+            recordDecision(.loved, dayIndex: dayIndex, lookTime: .day, source: source)
+        } else if rating == .rejected {
+            recordDecision(.disliked, dayIndex: dayIndex, lookTime: .day, source: source)
+        }
         boardState.days[dayIndex].feedback = rating
         
         // Update garment love scores
@@ -6025,11 +6203,17 @@ struct OutfitPlannerView: View {
         DS.haptic(0.4)
         boardState.days[dayIndex].temperatureFeedback = feedback
 
+        let source: LookDecision.Source = recordsInteraction ? .planner : .widget
         let kind: RecommendationFeedbackKind
         switch feedback {
-        case .tooWarm: kind = .tooWarm
-        case .tooCold: kind = .tooCold
+        case .tooWarm:
+            kind = .tooWarm
+            recordDecision(.tooWarm, dayIndex: dayIndex, lookTime: .day, source: source)
+        case .tooCold:
+            kind = .tooCold
+            recordDecision(.tooCold, dayIndex: dayIndex, lookTime: .day, source: source)
         case .justRight:
+            recordDecision(.justRight, dayIndex: dayIndex, lookTime: .day, source: source)
             learnFromPlannerFeedback(dayIndex: dayIndex, kind: .justRight, reward: 0.7, recordsInteraction: recordsInteraction)
             persistDayPlan(dayIndex, immediate: true)
             return
@@ -6045,6 +6229,7 @@ struct OutfitPlannerView: View {
             dayIndex: dayIndex,
             kind: kind
         ) else { return }
+        recordDecision(direction < 0 ? .tooFormal : .tooCasual, dayIndex: dayIndex, lookTime: .day)
         DS.haptic(0.4)
         let current = boardState.days[dayIndex].overrides.desiredFormality ?? preferredFormality
         boardState.days[dayIndex].overrides.desiredFormality = min(max(current + direction, 1), 5)
@@ -6217,6 +6402,7 @@ struct OutfitPlannerView: View {
         guard dayIndex < boardState.days.count else { return }
         let date = boardState.days[dayIndex].date
         let garmentIDs = boardState.days[dayIndex].assignedGarmentIDs
+        recordDecision(.worn, dayIndex: dayIndex, lookTime: .day)
 
         let plan = DayPlanService.shared.planFor(date: date, context: context)
         plan.applyDayLookWearStatus(.worn)
@@ -6256,6 +6442,7 @@ struct OutfitPlannerView: View {
         guard dayIndex < boardState.days.count else { return }
         let date = boardState.days[dayIndex].date
         let plan = DayPlanService.shared.planFor(date: date, context: context)
+        recordDecision(.wearCleared, dayIndex: dayIndex, lookTime: .day)
         // Clear the status too, or the next save writes "worn" back (and the widget keeps it).
         plan.applyDayLookWearStatus(nil)
         boardState.days[dayIndex].dayLookWearStatus = nil

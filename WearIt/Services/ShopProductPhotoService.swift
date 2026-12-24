@@ -11,8 +11,11 @@ actor ShopProductPhotoService {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 7
         configuration.timeoutIntervalForResource = 10
-        configuration.httpMaximumConnectionsPerHost = 3
-        configuration.urlCache = URLCache.shared
+        configuration.httpMaximumConnectionsPerHost = 6
+        // The shared cache is too small for shop photos; the stores let them be kept for a year.
+        configuration.urlCache = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 150 * 1024 * 1024,
+            directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("ShopPhotos", isDirectory: true))
         return URLSession(configuration: configuration)
     }()
 
@@ -41,6 +44,10 @@ actor ShopProductPhotoService {
     private var pending: [Key: Pending] = [:]
     private var queue: [Key] = []
     private var activeLoads = 0
+    /// Loads that already show a photo and only look for a better angle. They give up their place
+    /// to tiles that are still empty, and run two at a time once none is waiting.
+    private var previewed: Set<UUID> = []
+    private var refining: Set<UUID> = []
 
     func images(for product: ShopProduct, preferProductOnly: Bool) -> AsyncStream<UIImage> {
         var urls: [URL] = []
@@ -100,14 +107,15 @@ actor ShopProductPhotoService {
     }
 
     private func startQueuedLoads() {
-        while activeLoads < 3, !queue.isEmpty {
+        while activeLoads < 6, !queue.isEmpty {
             let key = queue.removeFirst()
             guard let request = pending[key] else { continue }
             activeLoads += 1
             let requestID = request.id
-            let task = Task.detached(priority: .utility) {
+            let task = Task.detached(priority: .userInitiated) {
                 let image = await Self.load(urls: key.urls, productOnly: key.productOnly, maxSide: key.maxSide) { image in
                     await self.publish(image, key: key, id: requestID)
+                    if key.productOnly && key.urls.count > 1 { await self.waitToRefine(requestID) }
                 }
                 await self.complete(image, key: key, id: requestID)
             }
@@ -122,8 +130,18 @@ actor ShopProductPhotoService {
         for continuation in request.waiters.values { continuation.yield(image) }
     }
 
+    private func waitToRefine(_ id: UUID) async {
+        if previewed.insert(id).inserted { activeLoads -= 1 }
+        startQueuedLoads()
+        while !Task.isCancelled, !queue.isEmpty || activeLoads > 0 || refining.count >= 2 {
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        refining.insert(id)
+    }
+
     private func complete(_ image: UIImage?, key: Key, id: UUID) {
-        activeLoads -= 1
+        if previewed.remove(id) == nil { activeLoads -= 1 }
+        refining.remove(id)
         defer { startQueuedLoads() }
         guard pending[key]?.id == id, let request = pending.removeValue(forKey: key) else { return }
         let final = image ?? request.preview

@@ -535,6 +535,14 @@ struct CalendarLookView: View {
     /// both tabs agree. `.worn` also records wear history for the day look.
     private func setWearStatus(_ status: LookWearStatus?) {
         let plan = planForSelectedDay ?? DayPlanService.shared.planFor(date: selectedDay, context: context)
+        let decision: LookDecision.Kind? = switch status {
+        case .worn: .worn
+        case .notWorn: .notWorn
+        case .planned, nil: plan.resolvedDayLookWearStatus == .worn ? .wearCleared : nil
+        }
+        if let decision {
+            recordDecision(decision, plan: plan, look: Self.effectiveDayAssignments(for: plan, lookup: garmentsByID))
+        }
         plan.applyDayLookWearStatus(status)
 
         if status == .worn {
@@ -570,6 +578,7 @@ struct CalendarLookView: View {
                 ExposureLog.shared.rememberOrigin(snapshot, session: ExposureLog.shared.sessionToken())
             }
             plan.applyDayLookWearStatus(nil)
+            recordDecision(timing == .future ? .userSwap : .corrected, plan: plan, look: before, result: plan.slotAssignments)
             if timing != .future {
                 learnActualWear(plan: plan, before: before, after: plan.slotAssignments)
             }
@@ -577,6 +586,16 @@ struct CalendarLookView: View {
         try? context.save()
         DS.haptic(0.5)
         showStatusToast(String(localized: "success_saved"))
+    }
+
+    private func recordDecision(_ kind: LookDecision.Kind, plan: DayPlan,
+                                look: [OutfitSlot: UUID], result: [OutfitSlot: UUID]? = nil) {
+        LookDecisionRecorder.record(
+            kind, source: .calendar, plan: plan, lookTime: .day, look: look, result: result,
+            profile: CurrentUser.activeProfile(from: exposureProfiles, userIdentifier: auth.userIdentifier),
+            garment: { garmentsByID[$0] },
+            modelContext: context
+        )
     }
 
     /// Correcting today's or a past look is "what I actually wore": each changed

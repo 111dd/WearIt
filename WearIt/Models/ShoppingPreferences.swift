@@ -14,6 +14,11 @@ enum ShopDepartment: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// Wording for "whose clothes should the stylist work with?".
+    var stylistTitle: String {
+        self == .all ? String(localized: "stylist_department_all") : title
+    }
+
     func includes(_ audience: ShopAudience, category: Category) -> Bool {
         guard audience != .children else { return false }
         if self == .all { return true }
@@ -46,7 +51,7 @@ struct ShoppingPreferences: Codable, Hashable, Sendable {
         if !preferredColors.isEmpty && Set(preferredColors).isDisjoint(with: product.colors) { return false }
         if !preferredBrands.isEmpty {
             let wanted = Set(preferredBrands.map(BrandStore.normalizeBrandKey))
-            guard let brand = product.item.brand, wanted.contains(BrandStore.normalizeBrandKey(brand)) else { return false }
+            guard wanted.contains(product.brandKey) else { return false }
         }
         if !preferredStyles.isEmpty {
             guard !Set(preferredStyles).isDisjoint(with: product.styleTags) else { return false }
@@ -65,6 +70,28 @@ struct ShoppingPreferences: Codable, Hashable, Sendable {
                                    products: [ShopProduct] = []) -> DepartmentResolution {
         let preferences = profile?.shoppingPreferences ?? ShoppingPreferences()
         if preferences.department != .automatic { return DepartmentResolution(department: preferences.department) }
+        // Screens ask several times per redraw, and the answer reads every photo link and the catalog.
+        let key = DepartmentKey(profileID: profile?.id, preferences: profile?.shoppingPreferencesRaw,
+            feedback: feedback.revision, catalog: ShopCatalogService.shared.revision, products: products.count, garments: garments.count)
+        if let known = knownDepartment, known.key == key, Date().timeIntervalSince(known.date) < 60 { return known.resolution }
+        let resolution = inferredDepartment(profile: profile, garments: garments, feedback: feedback, products: products)
+        knownDepartment = (key, resolution, Date())
+        return resolution
+    }
+
+    private struct DepartmentKey: Equatable {
+        let profileID: UUID?
+        let preferences: String?
+        let feedback: Int
+        let catalog: Int
+        let products: Int
+        let garments: Int
+    }
+    @MainActor private static var knownDepartment: (key: DepartmentKey, resolution: DepartmentResolution, date: Date)?
+
+    @MainActor
+    private static func inferredDepartment(profile: UserProfile?, garments: [Garment], feedback: ShopFeedbackStore,
+                                           products: [ShopProduct]) -> DepartmentResolution {
         // A previous explicit department choice is evidence; the former default "all" is not.
         // Once the new settings have been saved, an explicit Automatic choice must win too.
         if profile?.shoppingPreferencesRaw == nil,
