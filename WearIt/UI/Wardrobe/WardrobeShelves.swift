@@ -59,7 +59,7 @@ enum WardrobeShelf: String, CaseIterable, Identifiable {
     }
 }
 
-struct WardrobeShelfGroup: Identifiable {
+struct WardrobeShelfGroup: Identifiable, Equatable {
     let shelf: WardrobeShelf
     let garments: [Garment]
 

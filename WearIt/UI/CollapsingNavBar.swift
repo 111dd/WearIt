@@ -55,13 +55,15 @@ private struct HidesBarsOnSwipe: UIViewRepresentable {
             while let current = responder {
                 if let vc = current as? UIViewController,
                    let nav = vc.navigationController {
-                    nav.hidesBarsOnSwipe = isEnabled
-                    if !isEnabled {
+                    // Only what differs: this runs while a push is animating, and every
+                    // assignment lays out both screens again.
+                    if nav.hidesBarsOnSwipe != isEnabled { nav.hidesBarsOnSwipe = isEnabled }
+                    if !isEnabled, nav.isNavigationBarHidden {
                         nav.setNavigationBarHidden(false, animated: false)
                     }
-                    nav.navigationBar.isTranslucent = true
-                    nav.navigationBar.backgroundColor = .clear
-                    nav.view.backgroundColor = .clear
+                    if !nav.navigationBar.isTranslucent { nav.navigationBar.isTranslucent = true }
+                    if nav.navigationBar.backgroundColor != .clear { nav.navigationBar.backgroundColor = .clear }
+                    if nav.view.backgroundColor != .clear { nav.view.backgroundColor = .clear }
                     return
                 }
                 responder = current.next

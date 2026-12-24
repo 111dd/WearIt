@@ -63,7 +63,7 @@ struct WardrobeView: View {
         }
     }
 
-    @State private var path: [WardrobeRoute] = []
+    @State private var navigation = WardrobeNavigation()
     @Namespace private var zoom
 
     // Filter States
@@ -101,7 +101,12 @@ struct WardrobeView: View {
 
     /// Not observed: a scroll that starts or stops must not redraw the screen.
     private final class ScrollActivity {
-        var isActive = false
+        var isActive = false { didSet { lastChange = Date() } }
+        private(set) var lastChange = Date()
+
+        func isQuiet(for seconds: TimeInterval) -> Bool {
+            !isActive && Date().timeIntervalSince(lastChange) >= seconds
+        }
     }
     /// Earliest time to ask the next "which look?" question.
     @AppStorage("tasteQuestionNextDate") private var tasteQuestionNextDate = 0.0
@@ -210,10 +215,13 @@ struct WardrobeView: View {
                 return left < right
             }
         }
-        visibleGarments = result
-        shelfGroups = WardrobeShelf.groups(result)
-        showsShelves = wantsShelves
-        unavailableCount = allGarments.filter(\.isCurrentlyUnavailable).count
+        // Coming back from an item usually changes nothing, so nothing is redrawn.
+        let groups = WardrobeShelf.groups(result)
+        let unavailable = allGarments.filter(\.isCurrentlyUnavailable).count
+        if visibleGarments != result { visibleGarments = result }
+        if shelfGroups != groups { shelfGroups = groups }
+        if showsShelves != wantsShelves { showsShelves = wantsShelves }
+        if unavailableCount != unavailable { unavailableCount = unavailable }
     }
 
     private func scheduleRebuildVisibleGarments() {
@@ -234,7 +242,7 @@ struct WardrobeView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        WardrobeNavigationStack(navigation: navigation) {
             wardrobeScrollContent
                 .scrollContentBackground(.hidden)
                 .refreshable {
@@ -245,7 +253,9 @@ struct WardrobeView: View {
                 .withLocalAppBackdrop()
                 .navigationTitle(String(localized: "nav_wardrobe"))
                 .searchable(text: $searchText, prompt: Text(String(localized: "wardrobe_search_prompt")))
-                .minimalCollapsingNavBar()
+                // The bar stays: hiding it while scrolling laid out every rail again, and
+                // opening an item brought it back in the middle of the zoom.
+                .compactNavBar()
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         optionsMenu(choosesLayout: true)
@@ -255,10 +265,20 @@ struct WardrobeView: View {
                 .navigationDestination(for: WardrobeRoute.self) { destination(for: $0) }
                 .onAppear {
                     refreshCurrentDate()
+                    guard !navigation.returnsFromPage else { return }
                     rebuildVisibleGarments()
                     showPreparedQuestion()
                 }
-                .task { await prepareQuestion() }
+                .onDisappear { navigation.returnsFromPage = !navigation.path.isEmpty }
+                .task {
+                    if navigation.returnsFromPage {
+                        // After the page has zoomed back into its place.
+                        do { try await Task.sleep(for: WardrobeNavigation.transition) } catch { return }
+                        navigation.returnsFromPage = false
+                        rebuildVisibleGarments()
+                    }
+                    await prepareQuestion()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .garmentUpdated)) { _ in
                     forgetQuestion()
                     scheduleRebuildVisibleGarments()
@@ -285,7 +305,7 @@ struct WardrobeView: View {
             Button(String(localized: "action_delete"), role: .destructive) {
                 if let g = pendingDelete {
                     // Its own page can't stay open.
-                    path.removeAll(where: \.showsGarment)
+                    navigation.path.removeAll(where: \.showsGarment)
                     context.delete(g)
                     try? context.save()
                     pendingDelete = nil
@@ -303,7 +323,7 @@ struct WardrobeView: View {
         case .garment(let garment, let source):
             GarmentDetailView(
                 garment: garment,
-                onEdit: { path.append(.edit(garment)) },
+                onEdit: { navigation.path.append(.edit(garment)) },
                 onAction: { perform($0, on: garment) }
             )
             .navigationTransition(.zoom(sourceID: source, in: zoom))
@@ -320,7 +340,7 @@ struct WardrobeView: View {
 
     /// Leaves the editor and the item's page in one step.
     private func closeDeletedGarment() {
-        path.removeAll(where: \.showsGarment)
+        navigation.path.removeAll(where: \.showsGarment)
     }
 
     // Built in typed steps: as one array literal it is slow to type-check.
@@ -527,12 +547,12 @@ struct WardrobeView: View {
     }
 
     /// Finding a question ranks looks and reads the wear history on the main thread,
-    /// so it waits until the wardrobe is on screen and nobody is scrolling.
+    /// so it waits until nobody has scrolled for a while. A tap opens a page and cancels it.
     private func prepareQuestion() async {
         guard questionPreparedOn != todayKey else { return }
         repeat {
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
-        } while scrollActivity.isActive
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+        } while !scrollActivity.isQuiet(for: 5)
         questionPreparedOn = todayKey
         preparedQuestion = resolveMicroQuestion()
     }
@@ -617,7 +637,7 @@ struct WardrobeView: View {
             replaceInPlanner(with: garment)
             return
         case .photo(let tool):
-            path.append(.photo(garment, tool))
+            navigation.path.append(.photo(garment, tool))
             return
         case .delete:
             pendingDelete = garment
@@ -678,7 +698,7 @@ struct WardrobeView: View {
             .menuActionDismissBehavior(.disabled)
 
             Button {
-                path.append(.unavailable)
+                navigation.path.append(.unavailable)
             } label: {
                 Label(String(localized: "unavailable_title"), systemImage: "moon.zzz")
             }
@@ -709,11 +729,11 @@ struct WardrobeView: View {
     /// Kinds of clothing, for the grid and for search results.
     private var shelfFilter: some View {
         chipRow {
-            DSChip(String(localized: "wardrobe_all_categories"), isSelected: selectedShelf == nil) {
+            WardrobeChip(String(localized: "wardrobe_all_categories"), isSelected: selectedShelf == nil) {
                 selectedShelf = nil
             }
             ForEach(WardrobeShelf.allCases) { shelf in
-                DSChip(shelf.title, isSelected: selectedShelf == shelf) {
+                WardrobeChip(shelf.title, isSelected: selectedShelf == shelf) {
                     selectedShelf = shelf
                 }
             }
@@ -722,7 +742,7 @@ struct WardrobeView: View {
 
     private var filterChips: some View {
         chipRow {
-            DSChip(
+            WardrobeChip(
                 String(format: String(localized: "wardrobe_current_season_filter"), currentSeason.shortTitle),
                 icon: currentSeason.icon,
                 isSelected: seasonScope == .current && selectedSeasons.isEmpty,
@@ -732,7 +752,7 @@ struct WardrobeView: View {
                 seasonScope = .current
             }
 
-            DSChip(
+            WardrobeChip(
                 String(localized: "wardrobe_show_all_seasons"),
                 isSelected: seasonScope == .all && selectedSeasons.isEmpty
             ) {
@@ -741,12 +761,12 @@ struct WardrobeView: View {
             }
 
             if let label = SeasonSuitability.label(for: selectedSeasons) {
-                DSChip(label, icon: "xmark", isSelected: true) {
+                WardrobeChip(label, icon: "xmark", isSelected: true) {
                     selectedSeasons.removeAll()
                 }
             }
 
-            DSChip(
+            WardrobeChip(
                 String(localized: "wardrobe_filter_forgotten_chip"),
                 icon: "clock.arrow.circlepath",
                 isSelected: showForgottenOnly
@@ -758,7 +778,7 @@ struct WardrobeView: View {
                 }
             }
 
-            DSChip(
+            WardrobeChip(
                 String(localized: "wardrobe_filter_unworn_chip"),
                 icon: "sparkles",
                 isSelected: showUnwornOnly
@@ -767,7 +787,7 @@ struct WardrobeView: View {
                 if showUnwornOnly { showForgottenOnly = false }
             }
 
-            DSChip(
+            WardrobeChip(
                 String(localized: "wardrobe_filter_weather_chip"),
                 icon: "thermometer.medium",
                 isSelected: showTempSuitable
@@ -776,7 +796,7 @@ struct WardrobeView: View {
             }
 
             if unavailableCount > 0 || showUnavailableOnly {
-                DSChip(
+                WardrobeChip(
                     String(format: String(localized: "wardrobe_filter_unavailable_format"), unavailableCount),
                     icon: "moon.zzz",
                     isSelected: showUnavailableOnly
@@ -795,11 +815,9 @@ struct WardrobeView: View {
 
     private func chipRow<Chips: View>(@ViewBuilder _ chips: () -> Chips) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LiquidGlassGroup(spacing: DS.Spacing.xs) {
-                HStack(spacing: DS.Spacing.xs) { chips() }
-            }
-            .padding(.horizontal, DS.Spacing.md)
-            .padding(.vertical, DS.Spacing.xs)
+            HStack(spacing: DS.Spacing.xs) { chips() }
+                .padding(.horizontal, DS.Spacing.md)
+                .padding(.vertical, DS.Spacing.xs)
         }
     }
 

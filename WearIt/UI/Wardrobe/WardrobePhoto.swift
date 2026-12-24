@@ -196,8 +196,13 @@ struct WardrobePhoto: View {
                 loaded = cached
                 return
             }
-            guard let output = await WardrobePhotoLoader.photo(source, detail: detail, isDark: isDark),
-                  !Task.isCancelled else { return }
+            let start = ContinuousClock.now
+            guard let output = await WardrobePhotoLoader.photo(source, detail: detail, isDark: isDark) else { return }
+            if detail == .page, image != nil {
+                // The tile's image is enough while the page zooms open.
+                try? await Task.sleep(until: start + WardrobeNavigation.transition, clock: .continuous)
+            }
+            guard !Task.isCancelled else { return }
             withAnimation(reduceMotion || image != nil ? nil : .easeOut(duration: 0.15)) { loaded = output.image }
             if output.isMissingPhoto { onMissingPhoto() }
         }

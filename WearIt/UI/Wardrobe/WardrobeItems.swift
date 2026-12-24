@@ -27,6 +27,33 @@ enum WardrobeRoute: Hashable {
     }
 }
 
+/// The open pages. Only `WardrobeNavigationStack` reads `path` while drawing, so
+/// opening an item doesn't redraw the wardrobe behind it.
+@Observable
+final class WardrobeNavigation {
+    /// Long enough for the zoom into or out of a page to finish.
+    static let transition: Duration = .milliseconds(450)
+
+    var path: [WardrobeRoute] = []
+    /// The wardrobe's next appearance is a page closing, not the tab opening.
+    @ObservationIgnored var returnsFromPage = false
+}
+
+struct WardrobeNavigationStack<Root: View>: View {
+    @Bindable private var navigation: WardrobeNavigation
+    /// Built by the caller, not here: a push must not build it again.
+    private let root: Root
+
+    init(navigation: WardrobeNavigation, @ViewBuilder root: () -> Root) {
+        _navigation = Bindable(navigation)
+        self.root = root()
+    }
+
+    var body: some View {
+        NavigationStack(path: $navigation.path) { root }
+    }
+}
+
 // MARK: - Actions
 
 enum WardrobeItemAction {
@@ -125,6 +152,50 @@ extension Garment {
             parts.append(String(localized: "unavailable_segment_unavailable"))
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+// MARK: - Filter chip
+
+/// A plain chip. The chips scroll with the clothes, and glass there is drawn
+/// again from what is behind it on every frame.
+struct WardrobeChip: View {
+    let title: String
+    let icon: String?
+    let isSelected: Bool
+    let color: Color
+    let action: () -> Void
+
+    init(_ title: String, icon: String? = nil, isSelected: Bool = false, color: Color = .accentColor,
+         action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.isSelected = isSelected
+        self.color = color
+        self.action = action
+    }
+
+    var body: some View {
+        Button {
+            DS.haptic(0.4)
+            action()
+        } label: {
+            HStack(spacing: DS.Spacing.xxs) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.caption2.weight(.medium))
+                }
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+            }
+            .padding(.horizontal, DS.Spacing.sm)
+            .padding(.vertical, DS.Spacing.xs)
+            .foregroundStyle(isSelected ? color : .secondary)
+            .background(isSelected ? color.opacity(0.16) : DS.Surface.content, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
