@@ -10,6 +10,7 @@ struct GarmentDetailView: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var looks: [WornLook] = []
     @State private var occasionCounts: [GarmentOccasion: Int] = [:]
     @State private var visiblePhoto: String?
@@ -332,14 +333,16 @@ struct GarmentDetailView: View {
     // MARK: - History
 
     private func loadHistory() async {
+        let start = ContinuousClock.now
         let history = await GarmentWearHistory.load(for: garment.id, in: context.container)
-        guard !Task.isCancelled else { return }
-        occasionCounts = history.occasionCounts
+        // Adding a section while the page zooms open lays the page out again on every frame.
+        do { try await Task.sleep(until: start + WardrobeNavigation.transition, clock: .continuous) } catch { return }
+        guard garment.modelContext != nil else { return }
 
         let ids = Array(Set(history.looks.flatMap(\.garmentIDs)))
         let pieces = (try? context.fetch(FetchDescriptor<Garment>(predicate: #Predicate { ids.contains($0.id) }))) ?? []
         let lookup = Dictionary(pieces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        looks = history.looks.compactMap { worn -> WornLook? in
+        let worn = history.looks.compactMap { worn -> WornLook? in
             let garments = worn.garmentIDs.compactMap { lookup[$0] }
             // Pieces deleted since then can leave a look with this garment alone.
             guard garments.count > 1 else { return nil }
@@ -348,6 +351,10 @@ struct GarmentDetailView: View {
                 look: CalendarDayLook(pieces: garments.map { .init(slot: OutfitSlot.from(garment: $0), garment: $0) }, isWorn: true),
                 garments: garments
             )
+        }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+            occasionCounts = history.occasionCounts
+            looks = worn
         }
     }
 }

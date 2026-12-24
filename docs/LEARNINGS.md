@@ -6,6 +6,11 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
+## 2026-12-24 — What RootView observes, every tab pays for
+- **Did:** `RootView` no longer observes `CloudKitSyncMonitor` or `WeatherCenter`; the wardrobe's path lives in `WardrobeNavigation`, read only by `WardrobeNavigationStack`; chips there are plain; work for a page starts after the zoom (`WardrobeNavigation.transition`).
+- **Why:** An `@EnvironmentObject` redraws its view on every publish, used in the body or not. `RootView` builds new tab values, and a tab with a reference type in `@State` never compares equal, so each sync event redrew all tabs. Found by reading the code and Dor's log, not measured.
+- **Watch:** Don't add `@EnvironmentObject` to `RootView`; observe in the small view that shows the value. `WardrobeNavigationStack` must keep its root as a stored value, not a closure. Glass inside scrolling content logs `glassEffect() tried to update multiple times per frame`: keep glass on bars and floating controls.
+
 ## 2026-12-24 — A tap in the wardrobe redrew the wardrobe
 - **Did:** Garments in the wardrobe are separate `Equatable` views with a lazy menu view; wear history is read in `Task.detached` with its own `ModelContext` (`GarmentWearHistory`); the daily question is prepared after the screen settles; `WardrobePhotoLoader` decodes in two lanes; opening an item shows `GarmentDetailView`, not the form.
 - **Why:** `NavigationStack(path:)` state lives on the screen, so every push re-ran its body, and each garment's `contextMenu` content was built inline with dozens of localized strings. `EditGarmentView.onAppear` also synced brands and read every wear event while it opened. Found by reading, not measured.

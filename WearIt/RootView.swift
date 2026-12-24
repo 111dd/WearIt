@@ -3,9 +3,9 @@ import SwiftData
 
 struct RootView: View {
     @Environment(\.modelContext) private var context
-    @EnvironmentObject private var weather: WeatherCenter
+    // Sync and weather change often, and every change here redraws all five tabs:
+    // the views that show them observe them.
     @EnvironmentObject private var auth: AuthManager
-    @EnvironmentObject private var cloudKit: CloudKitSyncMonitor
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -58,7 +58,7 @@ struct RootView: View {
         // Dynamic Island and covered the toolbar buttons of every tab.
         .safeAreaInset(edge: .top, spacing: 0) {
             if shouldShowSignInCTA {
-                signInBanner
+                SignInBanner { showSignInSheet = true }
             }
         }
         .onAppear {
@@ -140,8 +140,14 @@ struct RootView: View {
     private var shouldShowSignInCTA: Bool {
         didSkipSignIn && !auth.isSignedIn
     }
+}
 
-    private var signInBanner: some View {
+private struct SignInBanner: View {
+    @EnvironmentObject private var cloudKit: CloudKitSyncMonitor
+
+    let onSignIn: () -> Void
+
+    var body: some View {
         HStack(spacing: DS.Spacing.sm) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(localized: "backup_cta_title"))
@@ -154,9 +160,7 @@ struct RootView: View {
 
             Spacer(minLength: DS.Spacing.xs)
 
-            Button {
-                showSignInSheet = true
-            } label: {
+            Button(action: onSignIn) {
                 Text(String(localized: "backup_cta_action"))
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, DS.Spacing.sm)

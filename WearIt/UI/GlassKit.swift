@@ -21,8 +21,20 @@ public struct LiquidGlassBackdrop: View {
     @AppStorage(AppBackdropKeys.blurAmount) private var blurAmount: Double = AppBackdropBlur.defaultAmount
 
     @State private var photo: UIImage?
+    /// The last wallpaper made ready. A pushed page paints its own backdrop, and used to
+    /// read, scale and blur the photo again while it was still sliding in.
+    @MainActor private static var lastWallpaper: (key: String, image: UIImage)?
 
     public init() {}
+
+    private var wallpaperKey: String {
+        "\(customImagePath)|\(Int((blurAmount * 100).rounded()))"
+    }
+
+    private var wallpaper: UIImage? {
+        if let last = Self.lastWallpaper, last.key == wallpaperKey { return last.image }
+        return photo
+    }
 
     private var preset: AppBackdropPreset {
         AppBackdropPreset(rawValue: presetRaw) ?? .system
@@ -59,8 +71,8 @@ public struct LiquidGlassBackdrop: View {
             // `photo` is already downsampled (and softly blurred offline) —
             // never apply live SwiftUI `.blur` here; that tanks scroll FPS.
             // Constrain fill so scaledToFill cannot expand parent layout.
-            if allowsWallpaper, preset == .photo, let photo {
-                Image(uiImage: photo)
+            if allowsWallpaper, preset == .photo, let wallpaper {
+                Image(uiImage: wallpaper)
                     .resizable()
                     .scaledToFill()
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
@@ -73,11 +85,13 @@ public struct LiquidGlassBackdrop: View {
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .clipped()
         .allowsHitTesting(false)
-        .task(id: "\(presetRaw)|\(customImagePath)|\(Int((blurAmount * 100).rounded()))|\(allowsWallpaper)") {
+        .task(id: "\(presetRaw)|\(wallpaperKey)|\(allowsWallpaper)") {
             guard allowsWallpaper, preset == .photo, !customImagePath.isEmpty else {
-                photo = nil
+                if photo != nil { photo = nil }
                 return
             }
+            let key = wallpaperKey
+            if Self.lastWallpaper?.key == key { return }
             let path = customImagePath
             let radius = blurRadius
             let maxPixel = min(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale
@@ -85,6 +99,7 @@ public struct LiquidGlassBackdrop: View {
                 Self.prepareWallpaper(path: path, blurRadius: radius, maxPixel: maxPixel)
             }.value
             guard !Task.isCancelled else { return }
+            if let prepared { Self.lastWallpaper = (key, prepared) }
             photo = prepared
         }
     }
