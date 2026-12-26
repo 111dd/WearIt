@@ -1,0 +1,73 @@
+{
+  "generatedAt": "2026-12-26T04:45:02+00:00",
+  "stores": {
+    "terminalx": {
+      "name": "Terminal X",
+      "status": "ok",
+      "source": "sitemap",
+      "items": 21844,
+      "productUrls": 105516,
+      "scheduled": 3600,
+      "attempted": 3366,
+      "fetched": 3366,
+      "refreshed": 3366,
+      "added": 842,
+      "failed": 0,
+      "notProducts": 0,
+      "waitingNew": 68092,
+      "notFetched": 8048,
+      "skipped": {
+        "kids": 6181,
+        "not-wearable": 165,
+        "gone": 40,
+        "not-product": 3,
+        "unavailable": 909
+      },
+      "outOfTime": true,
+      "verifiedDiscounts": 11037,
+      "missingImages": 0,
+      "seconds": 5400,
+      "log": [
+        "shopify page 1 failed: HTTP Error 404: Not Found; using incremental sitemap fallback",
+        "time limit reached after 3366 of 3600 pages; the rest wait for the next run"
+      ]
+    },
+    "castro": {
+      "name": "Castro",
+      "status": "ok",
+      "source": "sitemap",
+      "items": 1662,
+      "productUrls": 2849,
+      "scheduled": 1200,
+      "attempted": 1200,
+      "fetched": 1195,
+      "refreshed": 1182,
+      "added": 0,
+      "failed": 5,
+      "notProducts": 13,
+      "waitingNew": 0,
+      "notFetched": 561,
+      "skipped": {
+        "not-wearable": 59,
+        "kids": 259,
+        "not-product": 218,
+        "unavailable": 90
+      },
+      "outOfTime": false,
+      "verifiedDiscounts": 978,
+      "missingImages": 0,
+      "seconds": 3486,
+      "log": [
+        "shopify page 1 failed: Expecting value: line 1 column 1 (char 0); using incremental sitemap fallback",
+        "page failed https://www.castro.com/נשים/חולצות/וסטים/גופיית-ווסט-צמודה-דנים-כהה-7010682: The read operation timed out",
+        "page failed https://www.castro.com/גברים/חולצות/מכופתרות/חולצה-מכופתרת-קצרה-regular-fit-אספרסו-8270630: The read operation timed out",
+        "page failed https://www.castro.com/גברים/חולצות/קצרות/טי-שירט-שרוול-קצר-regular-fit-אפור-בהיר-7173579: The read operation timed out",
+        "page failed https://www.castro.com/גברים/חולצות/קצרות/טי-שירט-שרוול-קצר-regular-fit-אבן-בהיר-7173579: The read operation timed out",
+        "page failed https://www.castro.com/נשים/חולצות/קצרות/טי-שירט-קרופ-שחור-7112434: The read operation timed out"
+      ]
+    }
+  },
+  "shards": 13,
+  "items": 23506,
+  "legacyItems": 8000
+}
