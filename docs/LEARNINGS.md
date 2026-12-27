@@ -6,10 +6,10 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
-## 2026-12-27 — Scrolling from the background and one size for wardrobe photos
-- **Did:** `scrollsFromEmptySpace()` on the content of the wardrobe's scroll views; main photos with a background are framed around the garment (`ImageStore.loadGarment`, `GarmentPhotoFraming.frame(around:photo:)`), so the garment is as large as a cutout.
-- **Why:** Dor could scroll the wardrobe only from a photo. A cutout was trimmed to the garment while an uncut photo kept its whole frame, so the garment in it looked small.
-- **Watch:** Put `scrollsFromEmptySpace()` on the content, not on the `ScrollView`: behind the scroll view it would take the touches away from it. The cause was reasoned from the code, not reproduced. Changing how a wardrobe photo is framed needs a new `Miniature.fileSuffix`, or the old copies in Caches stay. Vision's mask fails in the Simulator; the whole photo is shown then and is not stored. Only the main photo is framed: a label or a detail photo has no garment to find.
+## 2026-12-27 — One tile for every wardrobe item; the background still doesn't scroll
+- **Did:** `WardrobeTile` (4:5) for cutouts and photos alike; `ImageStore.loadGarment` frames a photo around the garment (`GarmentCutoutService.garmentBox`, Vision mask) in that shape; `TouchProbe` logs what takes a drag in development builds.
+- **Why:** framing a photo tightly around the garment made the garments alike but every picture kept its own shape, so the rail still looked uneven. Dor compares the frames, not the clothes in them.
+- **Watch:** a plain view behind the scroll content (`scrollsFromEmptySpace()`) did not fix scrolling from the background: read the `WEARIT-TOUCH` log first, don't guess again. Changing the framing needs a new `Miniature.fileSuffix`, or the old copies in Caches stay. Vision's mask fails in the Simulator; the middle of the photo is shown then and is not stored. The tile is light in dark mode too, so don't put semantic colors on it. Only the main photo is framed: a label or a detail photo has no garment to find.
 
 ## 2026-12-27 — The wardrobe answers a tap at once
 - **Did:** `WardrobeRails` and `WardrobeGarmentGrid` are `Equatable` views; chips rebuild at once and only typing is debounced; `WearHistoryService.latestWearMap(in:)` reads off-main; `prepareQuestion` runs on `didEnterBackground`; `WardrobeShelf.order` / `moving` hold the user's order; `WardrobeShelfPage` has its own state for type and category.

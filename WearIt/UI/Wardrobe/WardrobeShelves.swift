@@ -4,8 +4,8 @@ import SwiftUI
 //  WardrobeShelves.swift
 //  WearIt
 //
-//  The wardrobe as a closet: one rail per kind of clothing. Clothes hang from
-//  the rail, shoes and accessories stand on it. No card around each item.
+//  The wardrobe as a closet: one rail per kind of clothing. Clothes are under
+//  the rail, shoes and accessories stand on it. Every item has the same tile.
 //
 
 // MARK: - Shelf
@@ -44,18 +44,6 @@ enum WardrobeShelf: String, CaseIterable, Identifiable {
         case .bottoms: return Category.bottom.icon
         case .shoes: return Category.shoes.icon
         case .accessories: return Category.accessory.icon
-        }
-    }
-
-    /// Room for one item, so a coat stays longer than a shirt and trousers stay narrow.
-    var slot: CGSize {
-        switch self {
-        case .outer: return CGSize(width: 112, height: 150)
-        case .tops: return CGSize(width: 108, height: 116)
-        case .onePiece: return CGSize(width: 100, height: 168)
-        case .bottoms: return CGSize(width: 78, height: 156)
-        case .shoes: return CGSize(width: 104, height: 78)
-        case .accessories: return CGSize(width: 84, height: 84)
         }
     }
 
@@ -148,8 +136,8 @@ struct WardrobeRails: View, Equatable {
                 onMove: { onMove(group.shelf, $0) },
                 onArrange: onArrange
             )
-        } item: { garment, slot in
-            WardrobeShelfItem(garment: garment, slot: slot, hangs: group.shelf.hangs, namespace: namespace) {
+        } item: { garment, size in
+            WardrobeShelfItem(garment: garment, size: size, namespace: namespace) {
                 onAction($0, garment)
             }
             .equatable()
@@ -216,8 +204,8 @@ struct WardrobeShelfRow<Header: View, Item: View>: View {
     @ViewBuilder let header: () -> Header
     @ViewBuilder let item: (Garment, CGSize) -> Item
 
-    private var slot: CGSize {
-        CGSize(width: group.shelf.slot.width * scale, height: group.shelf.slot.height * scale)
+    private var size: CGSize {
+        CGSize(width: WardrobeTile.size.width * scale, height: WardrobeTile.size.height * scale)
     }
 
     var body: some View {
@@ -227,13 +215,14 @@ struct WardrobeShelfRow<Header: View, Item: View>: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: DS.Spacing.sm) {
                     ForEach(group.garments) { garment in
-                        item(garment, slot)
+                        item(garment, size)
                     }
                 }
                 .padding(.horizontal, DS.Spacing.md)
                 .scrollsFromEmptySpace()
             }
-            .frame(height: slot.height)
+            .frame(height: size.height)
+            .padding(group.shelf.hangs ? .top : .bottom, DS.Spacing.xs)
             if !group.shelf.hangs { rail }
         }
     }
