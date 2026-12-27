@@ -219,7 +219,6 @@ struct WardrobeShelfRow<Header: View, Item: View>: View {
                     }
                 }
                 .padding(.horizontal, DS.Spacing.md)
-                .scrollsFromEmptySpace()
             }
             .frame(height: size.height)
             .padding(group.shelf.hangs ? .top : .bottom, DS.Spacing.xs)

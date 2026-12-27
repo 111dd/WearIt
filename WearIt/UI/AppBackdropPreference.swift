@@ -182,7 +182,7 @@ enum AppBackdropStore {
 
 private struct ClearHostingBackground: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+        let view = ClearHostView()
         view.isUserInteractionEnabled = false
         view.backgroundColor = .clear
         view.isOpaque = false
@@ -197,7 +197,7 @@ private struct ClearHostingBackground: UIViewRepresentable {
 
     private static func clear(from view: UIView) {
         var node: UIView? = view
-        while let current = node {
+        while let current = node, !(current is UIWindow) {
             current.backgroundColor = .clear
             current.isOpaque = false
             node = current.superview
@@ -223,6 +223,23 @@ private struct ClearHostingBackground: UIViewRepresentable {
             }
             responder = current.next
         }
+    }
+}
+
+/// Keeps the window solid. With everything up to and including the window clear, only the
+/// wallpaper was drawn between the cards, and it lets touches through: a drag that started there
+/// didn't scroll any screen. Black is what a clear window already looks like.
+private final class ClearHostView: UIView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard let window else { return }
+        if window.backgroundColor != .black {
+            window.backgroundColor = .black
+            window.isOpaque = true
+        }
+        #if DEBUG
+        TouchProbe.attach(to: window)
+        #endif
     }
 }
 

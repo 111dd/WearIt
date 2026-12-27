@@ -163,7 +163,8 @@ struct CalendarDateStrip: View {
 
     private var weekdayHeader: some View {
         HStack(spacing: 0) {
-            ForEach(orderedWeekdaySymbols, id: \.self) { symbol in
+            // By position: two weekdays can share a letter (S, T).
+            ForEach(Array(orderedWeekdaySymbols.enumerated()), id: \.offset) { _, symbol in
                 Text(symbol)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)

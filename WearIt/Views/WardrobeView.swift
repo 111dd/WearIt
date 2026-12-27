@@ -440,7 +440,6 @@ struct WardrobeView: View {
                     .equatable()
                 }
             }
-            .scrollsFromEmptySpace()
         }
     }
 
