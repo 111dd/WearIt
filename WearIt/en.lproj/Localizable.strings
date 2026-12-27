@@ -1417,6 +1417,9 @@
 /* Shopping preferences and manual exploration */
 "shop_mode_personalized" = "For you";
 "shop_mode_browse" = "Explore";
+"shop_layout_large" = "Large photos";
+"shop_layout_grid" = "Grid";
+"shop_layout_list" = "List";
 "shop_browse_intro" = "Browse by clothing category. Explore has its own filters and a separate preferences menu.";
 "shop_browse_search" = "Search items, brands or shops";
 "shop_browse_filters" = "Filters";
@@ -1501,7 +1504,6 @@
 
 /* Shopping product details */
 "shop_details_title" = "Photos & details";
-"shop_details_all_photos_format" = "All %d photos & details";
 "shop_details_photos_format" = "%d of %d";
 "shop_details_view_photo" = "View full photo";
 "shop_details_price_unknown" = "Price unavailable";

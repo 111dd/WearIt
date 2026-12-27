@@ -352,7 +352,7 @@ private struct ShopCatalogPhoto: View {
             let stream = await ShopProductPhotoService.shared.images(for: url, maxSide: maxSide)
             for await photo in stream {
                 guard !Task.isCancelled else { return }
-                image = photo
+                image = photo.image
             }
         }
     }
