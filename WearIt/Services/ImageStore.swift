@@ -206,27 +206,70 @@ enum ImageStore {
         case month = 240
         case wardrobe = 512
 
-        fileprivate var fileSuffix: String { self == .month ? ".png" : "@wardrobe.png" }
+        /// A new name when the framing changes, so the copies made before it aren't used.
+        fileprivate var fileSuffix: String { self == .month ? ".png" : "@garment.png" }
     }
 
     /// A small, trimmed copy for the calendar month and the wardrobe. Unlike the
     /// stored JPEG thumbnail it keeps a cutout's transparency. Decoding full-size
     /// cutouts by the dozen is slow, so the copy is kept in Caches. Call off-main.
-    static func loadMiniature(path: String, size: Miniature = .month) -> UIImage? {
+    /// `isStandIn`: the stored thumbnail, shown until the main photo arrives.
+    static func loadMiniature(path: String, size: Miniature = .month, isStandIn: Bool = false) -> UIImage? {
         guard let source = fileURL(path: path) else { return nil }
         let stored = miniatureURL(for: path, size: size)
         if let stored, let data = try? Data(contentsOf: stored), let image = UIImage(data: data) {
             return image
         }
-        guard let image = downsample(url: source, maxPixelSize: size.rawValue) else { return nil }
-        let trimmed = GarmentPhotoFraming.trimmed(image)
+        let trimmed: UIImage
+        if size == .wardrobe, !isStandIn {
+            guard let garment = loadGarment(path: path, maxPixelSize: size.rawValue) else { return nil }
+            guard garment.isFinal else { return garment.image }
+            trimmed = garment.image
+        } else {
+            guard let image = downsample(url: source, maxPixelSize: size.rawValue) else { return nil }
+            trimmed = GarmentPhotoFraming.trimmed(image)
+        }
         if let stored, let data = trimmed.pngData() {
             try? FileManager.default.createDirectory(at: stored.deletingLastPathComponent(),
                                                      withIntermediateDirectories: true)
             try? data.write(to: stored, options: .atomic)
+            if size == .wardrobe, let miniaturesFolder {
+                // The copy from before photos were framed around the garment.
+                try? FileManager.default.removeItem(at: miniaturesFolder.appendingPathComponent(path + "@wardrobe.png"))
+            }
         }
         return trimmed
     }
+
+    /// The garment as large as the image allows: a cutout without its padding, or the part of
+    /// a photo with a background that holds the garment. Call off-main.
+    /// `isFinal` is false when the photo couldn't be examined and came back whole.
+    static func loadGarment(path: String, maxPixelSize: CGFloat) -> (image: UIImage, isFinal: Bool)? {
+        guard let url = fileURL(path: path),
+              let image = downsample(url: url, maxPixelSize: maxPixelSize) else { return nil }
+        if GarmentPhotoFraming.isCutout(image) { return (GarmentPhotoFraming.trimmed(image), true) }
+        guard let frame = try? garmentFrame(path: path, url: url) else { return (image, false) }
+        guard !frame.isNull else { return (image, true) }
+        // The garment should be as sharp as asked for, not the whole photo.
+        let size = image.size
+        let share = max(frame.width * size.width, frame.height * size.height) / max(size.width, size.height)
+        let source = share < 0.85 ? downsample(url: url, maxPixelSize: min(maxPixelSize / share, 2400)) : nil
+        return (GarmentPhotoFraming.cropped(source ?? image, to: frame), true)
+    }
+
+    /// `.null` when the whole photo should be shown.
+    private static func garmentFrame(path: String, url: URL) throws -> CGRect {
+        if let known = garmentFrames.object(forKey: path as NSString) { return known.cgRectValue }
+        // Always the same small copy, so a tile and the item's page get the same frame.
+        guard let copy = downsample(url: url, maxPixelSize: Miniature.wardrobe.rawValue),
+              let photo = copy.cgImage else { return .null }
+        let frame = try GarmentCutoutService.garmentBox(in: photo)
+            .flatMap { GarmentPhotoFraming.frame(around: $0, photo: copy.size) } ?? .null
+        garmentFrames.setObject(NSValue(cgRect: frame), forKey: path as NSString)
+        return frame
+    }
+
+    private static let garmentFrames = NSCache<NSString, NSValue>()
 
     private static var miniaturesFolder: URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
@@ -281,6 +324,7 @@ enum ImageStore {
     static func deleteAll() {
         imageCache.removeAllObjects()
         thumbnailCache.removeAllObjects()
+        garmentFrames.removeAllObjects()
         cacheKeyRegistryLock.lock()
         cacheKeysByPath.removeAll()
         cacheKeyRegistryLock.unlock()
@@ -294,6 +338,7 @@ enum ImageStore {
 
     static func delete(path: String) {
         evictCacheKeys(for: path)
+        garmentFrames.removeObject(forKey: path as NSString)
         for miniature in Miniature.allCases.compactMap({ miniatureURL(for: path, size: $0) }) {
             try? FileManager.default.removeItem(at: miniature)
         }
