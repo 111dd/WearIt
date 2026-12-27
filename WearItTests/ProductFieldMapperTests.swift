@@ -130,4 +130,12 @@ struct ProductFieldMapperTests {
                 "https://images.asos-media.com/products/polo-ralph-lauren-custom-fit-oxford-shirt-in-light-blue/208639913-1-lightblue")
         try ProductFieldMapper.requireApparel(product)
     }
+
+    @Test func parenthesizedLetterSizeWinsOverNationalNumber() {
+        #expect(ProductFieldMapper.mapSize("(M) FR 38", category: .bottom) == .m)
+        #expect(ProductFieldMapper.mapSize("(XS) FR 34", category: .bottom) == .xs)
+        #expect(ProductFieldMapper.mapSize("(XXL) FR 7", category: .top) == .xxl)
+        #expect(ProductFieldMapper.mapSize("(3XS) US 0", category: .top) == nil)
+        #expect(ProductFieldMapper.mapSize("W32", category: .bottom) == .w32)
+    }
 }

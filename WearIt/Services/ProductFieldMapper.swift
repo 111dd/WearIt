@@ -295,6 +295,13 @@ enum ProductFieldMapper {
             (.xxl, ["xxl", "2xl", "xxlarge"])
         ]
 
+        // Factory 54 writes "(S) FR 36" or "(M) US 8": the letter is the size, the number a national
+        // size that must not be read as a waist or a shoe size.
+        if category != .shoes, raw.hasPrefix("("), let close = raw.firstIndex(of: ")") {
+            let letter = raw[raw.index(after: raw.startIndex)..<close].lowercased().replacingOccurrences(of: " ", with: "")
+            return apparel.first { $0.1.contains(letter) }?.0
+        }
+
         if category == .bottom {
             let widths: [(SizeOption, [String])] = [
                 (.w24, ["w24", "24"]), (.w26, ["w26", "26"]), (.w28, ["w28", "28"]), (.w30, ["w30", "30"]), (.w32, ["w32", "32"]),

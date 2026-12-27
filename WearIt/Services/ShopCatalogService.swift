@@ -428,7 +428,7 @@ final class ShopCatalogService: ObservableObject {
 
     /// Raise this whenever `map` or `ProductFieldMapper` changes what it returns; saved mappings
     /// are only thrown away then. Mapping again after every build cost seconds on each Xcode run.
-    nonisolated private static let mappingVersion = 3
+    nonisolated private static let mappingVersion = 4
 
     nonisolated private static func mappedURL(_ shardCacheName: String) -> URL? {
         cacheFolder?.appendingPathComponent("\(shardCacheName).mapped-\(mappingVersion)")
