@@ -72,7 +72,6 @@ struct WardrobeShelfPage<Options: View>: View {
                     .equatable()
                 }
             }
-            .scrollsFromEmptySpace()
         }
         // Another category starts from its top.
         .id(shelf)

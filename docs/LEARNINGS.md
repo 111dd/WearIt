@@ -6,10 +6,15 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
+## 2026-12-27 — Don't clear the window: the background stops taking touches
+- **Did:** `ClearHostView` keeps the window solid black behind the wallpaper, `ClearHostingBackground` stops before the window, and scroll views get a 1% background instead of `.clear`.
+- **Why:** every screen scrolled only when the drag started on a tile. All hosts and the window were clear and the wallpaper has `allowsHitTesting(false)`, so nothing under a finger between the cards counted as drawn. Developers report the same for clear keyboard extensions, where a nearly clear color fixes it.
+- **Watch:** this is the likely cause, not a reproduced one. If Dor still can't scroll, read the `WEARIT-TOUCH down` lines before changing more. A view added inside one screen can't fix this, because the touch is lost before UIKit looks for a view.
+
 ## 2026-12-27 — One tile for every wardrobe item; the background still doesn't scroll
 - **Did:** `WardrobeTile` (4:5) for cutouts and photos alike; `ImageStore.loadGarment` frames a photo around the garment (`GarmentCutoutService.garmentBox`, Vision mask) in that shape; `TouchProbe` logs what takes a drag in development builds.
 - **Why:** framing a photo tightly around the garment made the garments alike but every picture kept its own shape, so the rail still looked uneven. Dor compares the frames, not the clothes in them.
-- **Watch:** a plain view behind the scroll content (`scrollsFromEmptySpace()`) did not fix scrolling from the background: read the `WEARIT-TOUCH` log first, don't guess again. Changing the framing needs a new `Miniature.fileSuffix`, or the old copies in Caches stay. Vision's mask fails in the Simulator; the middle of the photo is shown then and is not stored. The tile is light in dark mode too, so don't put semantic colors on it. Only the main photo is framed: a label or a detail photo has no garment to find.
+- **Watch:** a plain view behind the scroll content did not fix scrolling from the background (see the entry above). Changing the framing needs a new `Miniature.fileSuffix`, or the old copies in Caches stay. Vision's mask fails in the Simulator; the middle of the photo is shown then and is not stored. The tile is light in dark mode too, so don't put semantic colors on it. Only the main photo is framed: a label or a detail photo has no garment to find.
 
 ## 2026-12-27 — The wardrobe answers a tap at once
 - **Did:** `WardrobeRails` and `WardrobeGarmentGrid` are `Equatable` views; chips rebuild at once and only typing is debounced; `WearHistoryService.latestWearMap(in:)` reads off-main; `prepareQuestion` runs on `didEnterBackground`; `WardrobeShelf.order` / `moving` hold the user's order; `WardrobeShelfPage` has its own state for type and category.

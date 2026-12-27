@@ -1,35 +1,12 @@
-import SwiftUI
+#if DEBUG
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Something for a finger to land on between the items of a scroll view.
-private struct EmptySpace: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIView { EmptySpaceView() }
-    func updateUIView(_ uiView: UIView, context: Context) {}
-}
-
-private final class EmptySpaceView: UIView {
-    #if DEBUG
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        if let window { TouchProbe.attach(to: window) }
-    }
-    #endif
-}
-
-extension View {
-    /// For the content of a scroll view, not for the scroll view itself.
-    func scrollsFromEmptySpace() -> some View {
-        background { EmptySpace().accessibilityHidden(true) }
-    }
-}
-
-#if DEBUG
-/// Temporary, development builds only: a scroll that starts on the wardrobe's background does
-/// nothing on Dor's phone, and this names what took the touch. Once a drag has moved 30 points
-/// it prints class names to the Xcode console, in lines that start with "WEARIT-TOUCH".
-/// It never recognizes anything. Remove it together with the fix.
-private final class TouchProbe: UIGestureRecognizer {
+/// Temporary, development builds only: scrolling from the background did nothing on Dor's phone,
+/// and this shows whether the touch reaches the app and what takes it. It prints class names to
+/// the Xcode console, in lines that start with "WEARIT-TOUCH", and never recognizes anything.
+/// Remove it once Dor confirms that the background scrolls.
+final class TouchProbe: UIGestureRecognizer {
     private var start: CGPoint?
     private var gestures: [UIGestureRecognizer] = []
     private var lastScrollEvent = Date.distantPast
@@ -40,6 +17,7 @@ private final class TouchProbe: UIGestureRecognizer {
         probe.cancelsTouchesInView = false
         probe.delaysTouchesEnded = false
         window.addGestureRecognizer(probe)
+        print("WEARIT-TOUCH ready")
     }
 
     /// A trackpad or a mouse wheel scrolls without a touch.
@@ -53,8 +31,11 @@ private final class TouchProbe: UIGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard start == nil, let touch = touches.first else { return }
-        start = touch.location(in: nil)
+        let point = touch.location(in: nil)
+        start = point
         gestures = touch.gestureRecognizers ?? []
+        let target = touch.view.map { Self.className($0) } ?? "-"
+        print("WEARIT-TOUCH down at \(Int(point.x)),\(Int(point.y)) on \(target)")
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {

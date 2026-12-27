@@ -23,9 +23,12 @@ enum AppAppearance {
         UITabBar.appearance().isTranslucent = true
         UITabBar.appearance().backgroundColor = .clear
         UINavigationBar.appearance().isTranslucent = true
-        UITableView.appearance().backgroundColor = .clear
-        UICollectionView.appearance().backgroundColor = .clear
-        UIScrollView.appearance().backgroundColor = .clear
+        // Not fully clear: iOS can skip a touch where nothing is drawn, and then a drag that
+        // starts between the cards doesn't scroll. One percent can't be seen.
+        let scrollBackground = UIColor(white: 0.5, alpha: 0.01)
+        UITableView.appearance().backgroundColor = scrollBackground
+        UICollectionView.appearance().backgroundColor = scrollBackground
+        UIScrollView.appearance().backgroundColor = scrollBackground
     }
 
     private static func installTransparentBarAppearances() {
