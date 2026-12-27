@@ -4,11 +4,9 @@ import UIKit
 
 struct WardrobeView: View {
     @Environment(\.modelContext) private var context
-    @EnvironmentObject private var weather: WeatherCenter
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var searchText = ""
     @AppStorage("wardrobe.layout") private var layout: WardrobeLayout = .shelves
+    @AppStorage(WardrobeShelf.orderKey) private var shelfOrder = ""
 
     @Query(sort: \Garment.createdAt, order: .reverse) private var allGarments: [Garment]
 
@@ -82,6 +80,12 @@ struct WardrobeView: View {
     /// Resolved with the garments, so the screen never shows one layout with the other's items.
     @State private var showsShelves = true
     @State private var unavailableCount = 0
+    /// How many items each shelf has when nothing is filtered.
+    @State private var shelfTotals: [WardrobeShelf: Int] = [:]
+    @State private var isArranging = false
+    /// As of the last filter or order that needed it.
+    @State private var latestWearMap: [UUID: Date] = [:]
+    @State private var historyTask: Task<Void, Never>?
     
     @State private var showDeleteAlert = false
     @State private var pendingDelete: Garment?
@@ -92,22 +96,11 @@ struct WardrobeView: View {
     @AppStorage("wardrobeMicroQuestionLastDay") private var microQuestionLastDay = ""
     @State private var microQuestionDismissed = false
     @State private var microQuestion: WardrobeMicroQuestion?
-    /// Prepared while the wardrobe is open, shown the next time it appears: a card
+    /// Prepared in the background, shown the next time the wardrobe appears: a card
     /// that slides in late would move the clothes under the finger.
     @State private var preparedQuestion: WardrobeMicroQuestion?
     /// The day the question was last looked for. nil = look again.
     @State private var questionPreparedOn: String?
-    @State private var scrollActivity = ScrollActivity()
-
-    /// Not observed: a scroll that starts or stops must not redraw the screen.
-    private final class ScrollActivity {
-        var isActive = false { didSet { lastChange = Date() } }
-        private(set) var lastChange = Date()
-
-        func isQuiet(for seconds: TimeInterval) -> Bool {
-            !isActive && Date().timeIntervalSince(lastChange) >= seconds
-        }
-    }
     /// Earliest time to ask the next "which look?" question.
     @AppStorage("tasteQuestionNextDate") private var tasteQuestionNextDate = 0.0
     @State private var tasteQuestion: TasteQuestion?
@@ -124,10 +117,7 @@ struct WardrobeView: View {
         (try? context.fetch(FetchDescriptor<WearEvent>())) ?? []
     }
 
-    // Filtered results. `latestWearMap` is passed in and built once per rebuild:
-    // as a computed property it walked every wear event inside each filter and
-    // sort comparison.
-    private func filtered(latestWearMap: [UUID: Date]) -> [Garment] {
+    private func filtered() -> [Garment] {
         // An item deleted a moment ago is still in the query's results.
         var result = allGarments.filter { $0.modelContext != nil }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -153,6 +143,8 @@ struct WardrobeView: View {
         }
         
         if showTempSuitable {
+            // Read, not observed: `WardrobeRebuildTriggers` follows the temperature.
+            let weather = WeatherCenter.shared
             let temp = weather.currentTempC
                 ?? weather.forecasts.first.map { DayTemperatureProfile(from: $0).effectiveTemp }
             if let temp {
@@ -188,9 +180,20 @@ struct WardrobeView: View {
     }
 
     private func rebuildVisibleGarments() {
-        // Reading the whole wear history is slow: only for a filter or an order that needs it.
-        let latestWearMap = needsWearHistory ? WearHistoryService.latestWearMap(events: fetchWearEvents()) : [:]
-        var result = filtered(latestWearMap: latestWearMap)
+        historyTask?.cancel()
+        guard needsWearHistory else { applyFilters(); return }
+        // Reading the whole wear history is slow: off-main, and only when it is needed.
+        let container = context.container
+        historyTask = Task {
+            let map = await WearHistoryService.latestWearMap(in: container)
+            guard !Task.isCancelled else { return }
+            latestWearMap = map
+            applyFilters()
+        }
+    }
+
+    private func applyFilters() {
+        var result = filtered()
         switch selectedSort {
         case .newest:
             result.sort { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
@@ -216,12 +219,15 @@ struct WardrobeView: View {
             }
         }
         // Coming back from an item usually changes nothing, so nothing is redrawn.
-        let groups = WardrobeShelf.groups(result)
+        let groups = WardrobeShelf.groups(result, order: WardrobeShelf.order(from: shelfOrder))
+        let totals = Dictionary(grouping: allGarments.filter { $0.modelContext != nil }, by: WardrobeShelf.init(garment:))
+            .mapValues(\.count)
         let unavailable = allGarments.filter(\.isCurrentlyUnavailable).count
         if visibleGarments != result { visibleGarments = result }
         if shelfGroups != groups { shelfGroups = groups }
         if showsShelves != wantsShelves { showsShelves = wantsShelves }
         if unavailableCount != unavailable { unavailableCount = unavailable }
+        if shelfTotals != totals { shelfTotals = totals }
     }
 
     private func scheduleRebuildVisibleGarments() {
@@ -277,7 +283,6 @@ struct WardrobeView: View {
                         navigation.returnsFromPage = false
                         rebuildVisibleGarments()
                     }
-                    await prepareQuestion()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .garmentUpdated)) { _ in
                     forgetQuestion()
@@ -292,7 +297,10 @@ struct WardrobeView: View {
                 }
                 .modifier(WardrobeRebuildTriggers(
                     filterSignature: wardrobeFilterSignature,
-                    onRebuild: scheduleRebuildVisibleGarments,
+                    contentSignature: "\(allGarments.count)|\(searchText)",
+                    onFilter: rebuildVisibleGarments,
+                    onContent: scheduleRebuildVisibleGarments,
+                    onBackground: prepareQuestion,
                     onForeground: {
                         refreshCurrentDate()
                         scheduleRebuildVisibleGarments()
@@ -309,11 +317,15 @@ struct WardrobeView: View {
                     context.delete(g)
                     try? context.save()
                     pendingDelete = nil
-                    rebuildVisibleGarments()
+                    // Right away: a deleted item must not be drawn again.
+                    applyFilters()
                 }
             }
         } message: {
             Text(String(localized: "wardrobe_delete_confirm_message"))
+        }
+        .sheet(isPresented: $isArranging) {
+            WardrobeArrangeSheet(order: WardrobeShelf.order(from: shelfOrder), totals: shelfTotals, onSave: setShelfOrder)
         }
     }
 
@@ -332,7 +344,16 @@ struct WardrobeView: View {
         case .photo(let garment, let tool):
             EditGarmentView(garment: garment, initialPhotoTool: tool, onDelete: closeDeletedGarment)
         case .shelf(let shelf):
-            shelfPage(shelf)
+            WardrobeShelfPage(
+                shelf: shelf,
+                groups: shelfGroups,
+                totals: shelfTotals,
+                namespace: zoom,
+                onAction: { perform($0, on: $1) },
+                onShowAll: showEverything
+            ) {
+                optionsMenu(choosesLayout: false)
+            }
         case .unavailable:
             UnavailableItemsView()
         }
@@ -348,13 +369,10 @@ struct WardrobeView: View {
         let toggles: [Bool] = [seasonScope == .current, showTempSuitable, showUnwornOnly,
                                showForgottenOnly, showUnavailableOnly]
         var parts: [String] = toggles.map { $0 ? "1" : "0" }
-        parts.append(String(allGarments.count))
-        parts.append(searchText)
         parts.append(selectedShelf?.rawValue ?? "-")
         parts.append(layout.rawValue)
         parts.append(selectedSeasons.map(\.rawValue).sorted().joined(separator: ","))
         parts.append(selectedSort.rawValue)
-        parts.append(weather.currentTempC.map { String(Int($0)) } ?? "-")
         return parts.joined(separator: "|")
     }
 
@@ -403,13 +421,26 @@ struct WardrobeView: View {
                 if visibleGarments.isEmpty {
                     emptyState
                 } else if showsShelves {
-                    shelves
+                    WardrobeRails(
+                        groups: shelfGroups,
+                        namespace: zoom,
+                        onAction: { perform($0, on: $1) },
+                        onMove: moveShelf,
+                        onArrange: { isArranging = true }
+                    )
+                    .equatable()
                 } else {
-                    garmentGrid(visibleGarments, screen: "grid")
+                    WardrobeGarmentGrid(
+                        garments: visibleGarments,
+                        isSmall: layout == .small,
+                        screen: "grid",
+                        namespace: zoom,
+                        onAction: { perform($0, on: $1) }
+                    )
+                    .equatable()
                 }
             }
         }
-        .onScrollPhaseChange { _, phase in scrollActivity.isActive = phase != .idle }
     }
 
     private var emptyState: some View {
@@ -427,8 +458,7 @@ struct WardrobeView: View {
                 )
                 Button(String(localized: "wardrobe_clear_filters")) {
                     searchText = ""
-                    clearAllFilters()
-                    seasonScope = .all
+                    showEverything()
                 }.buttonStyle(.bordered)
             }
         }
@@ -441,83 +471,19 @@ struct WardrobeView: View {
 
     // MARK: - Shelves
 
-    private var shelves: some View {
-        LazyVStack(spacing: DS.Spacing.lg) {
-            ForEach(shelfGroups) { group in
-                WardrobeShelfRow(group: group, scale: horizontalSizeClass == .regular ? 1.35 : 1) {
-                    shelfHeader(group)
-                } item: { garment, slot in
-                    WardrobeShelfItem(garment: garment, slot: slot, hangs: group.shelf.hangs, namespace: zoom) {
-                        perform($0, on: garment)
-                    }
-                    .equatable()
-                }
-            }
-        }
-        .padding(.top, DS.Spacing.xs)
-        .padding(.bottom, 100)
-    }
-
-    private func shelfHeader(_ group: WardrobeShelfGroup) -> some View {
-        NavigationLink(value: WardrobeRoute.shelf(group.shelf)) {
-            HStack(spacing: DS.Spacing.xs) {
-                Text(group.shelf.title)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                Text(group.garments.count.formatted())
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.forward")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, DS.Spacing.md)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(String(format: String(localized: "wardrobe_shelf_a11y_format"),
-                                   group.shelf.title, group.garments.count))
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    /// Everything on one shelf, with names.
-    private func shelfPage(_ shelf: WardrobeShelf) -> some View {
-        let garments = shelfGroups.first { $0.shelf == shelf }?.garments ?? []
-        return ScrollView {
-            VStack(spacing: 0) {
-                filterChips
-                if garments.isEmpty {
-                    emptyState
-                } else {
-                    garmentGrid(garments, screen: "page")
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .withLocalAppBackdrop()
-        .navigationTitle(shelf.title)
-        .compactNavBar()
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { optionsMenu(choosesLayout: false) }
+    private func setShelfOrder(_ order: [WardrobeShelf]) {
+        let saved = WardrobeShelf.save(order)
+        guard saved != WardrobeShelf.save(WardrobeShelf.order(from: shelfOrder)) else { return }
+        withAnimation(DS.Animation.standard) {
+            shelfOrder = saved
+            shelfGroups = order.compactMap { shelf in shelfGroups.first { $0.shelf == shelf } }
         }
     }
 
-    // MARK: - Grid
-
-    private func garmentGrid(_ garments: [Garment], screen: String) -> some View {
-        LazyVGrid(columns: wardrobeColumns, spacing: DS.Spacing.md) {
-            ForEach(garments) { garment in
-                WardrobeGridItem(garment: garment, screen: screen, namespace: zoom) {
-                    perform($0, on: garment)
-                }
-                .equatable()
-            }
-        }
-        .padding(.horizontal, DS.Spacing.md)
-        .padding(.top, DS.Spacing.xs)
-        .padding(.bottom, 100)
+    private func moveShelf(_ shelf: WardrobeShelf, by step: Int) {
+        DS.haptic(0.4)
+        setShelfOrder(WardrobeShelf.moving(shelf, by: step, visible: shelfGroups.map(\.shelf),
+                                           in: WardrobeShelf.order(from: shelfOrder)))
     }
 
     // MARK: - Micro questions
@@ -546,15 +512,16 @@ struct WardrobeView: View {
         questionPreparedOn = nil
     }
 
-    /// Finding a question ranks looks and reads the wear history on the main thread,
-    /// so it waits until nobody has scrolled for a while. A tap opens a page and cancels it.
-    private func prepareQuestion() async {
+    /// Finding a question ranks looks and reads the wear history on the main thread, so it
+    /// waits until the app is in the background, where it can't get in the way of a finger.
+    private func prepareQuestion() {
         guard questionPreparedOn != todayKey else { return }
-        repeat {
-            do { try await Task.sleep(for: .seconds(5)) } catch { return }
-        } while !scrollActivity.isQuiet(for: 5)
         questionPreparedOn = todayKey
-        preparedQuestion = resolveMicroQuestion()
+        let time = UIApplication.shared.beginBackgroundTask()
+        DispatchQueue.main.async {
+            preparedQuestion = resolveMicroQuestion()
+            UIApplication.shared.endBackgroundTask(time)
+        }
     }
 
     /// The single question the wardrobe may ask today, picked in priority order:
@@ -675,6 +642,14 @@ struct WardrobeView: View {
                         Label(option.title, systemImage: option.icon).tag(option)
                     }
                 }
+
+                if layout == .shelves {
+                    Button {
+                        isArranging = true
+                    } label: {
+                        Label(String(localized: "wardrobe_arrange_title"), systemImage: "list.bullet.indent")
+                    }
+                }
             }
 
             Picker(selection: $selectedSort) {
@@ -732,7 +707,7 @@ struct WardrobeView: View {
             WardrobeChip(String(localized: "wardrobe_all_categories"), isSelected: selectedShelf == nil) {
                 selectedShelf = nil
             }
-            ForEach(WardrobeShelf.allCases) { shelf in
+            ForEach(WardrobeShelf.order(from: shelfOrder)) { shelf in
                 WardrobeChip(shelf.title, isSelected: selectedShelf == shelf) {
                     selectedShelf = shelf
                 }
@@ -846,6 +821,12 @@ struct WardrobeView: View {
         }
     }
 
+    /// No filter and every season.
+    private func showEverything() {
+        clearAllFilters()
+        seasonScope = .all
+    }
+
     private var currentSeason: SeasonSuitability {
         let month = Calendar.current.component(.month, from: currentDate)
         switch month {
@@ -861,17 +842,6 @@ struct WardrobeView: View {
     private func seasonMatches(_ garment: Garment, allowedSeasons: Set<SeasonSuitability>) -> Bool {
         let seasons = garment.seasons
         return seasons.isEmpty || !seasons.isDisjoint(with: allowedSeasons)
-    }
-
-    private var wardrobeColumns: [GridItem] {
-        if dynamicTypeSize.isAccessibilitySize { return [GridItem(.flexible())] }
-        if horizontalSizeClass == .regular {
-            return [GridItem(.adaptive(minimum: layout == .small ? 140 : 180,
-                                       maximum: layout == .small ? 200 : 260),
-                             spacing: DS.Grid.columnSpacing, alignment: .top)]
-        }
-        return Array(repeating: GridItem(.flexible(minimum: 0), spacing: DS.Grid.columnSpacing, alignment: .top),
-                     count: layout == .small ? 3 : 2)
     }
 
     private func normalizedBrand(_ brand: String?) -> String {
@@ -1006,13 +976,25 @@ extension SeasonSuitability {
 }
 
 private struct WardrobeRebuildTriggers: ViewModifier {
+    /// Observed here: the wardrobe itself must not redraw on every weather update.
+    @EnvironmentObject private var weather: WeatherCenter
     let filterSignature: String
-    let onRebuild: () -> Void
+    let contentSignature: String
+    /// A chip or a menu: the answer comes right away.
+    let onFilter: () -> Void
+    /// Typing, or items that arrive one after the other.
+    let onContent: () -> Void
+    let onBackground: () -> Void
     let onForeground: () -> Void
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: filterSignature) { _, _ in onRebuild() }
+            .onChange(of: filterSignature) { _, _ in onFilter() }
+            .onChange(of: contentSignature) { _, _ in onContent() }
+            .onChange(of: weather.currentTempC.map { Int($0) }) { _, _ in onContent() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                onBackground()
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
                 onForeground()
             }

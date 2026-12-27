@@ -98,6 +98,13 @@ enum WearHistoryService {
         return map
     }
 
+    /// Every wear event is decoded, so this runs off-main.
+    static func latestWearMap(in container: ModelContainer) async -> [UUID: Date] {
+        await Task.detached(priority: .userInitiated) {
+            latestWearMap(events: (try? ModelContext(container).fetch(FetchDescriptor<WearEvent>())) ?? [])
+        }.value
+    }
+
     #if DEBUG
     static func debugCheckConsistency(
         garments: [Garment],
