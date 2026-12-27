@@ -89,18 +89,6 @@ def probe(base):
     print(f"shopify /products.json: {state}, {shopify}")
 
 
-if __name__ == "__main__":
-    if sys.argv[1:2] == ["--shopify"]:
-        for base in sys.argv[2:]:
-            shopify_scan(base)
-        sys.exit(0)
-    for base in sys.argv[1:]:
-        try:
-            probe(base)
-        except Exception as error:  # noqa: BLE001
-            print(f"probe failed: {error}")
-
-
 def shopify_scan(base, max_pages=120):
     """Pages through /products.json and summarizes what build_catalog would store for the app."""
     from collections import Counter
@@ -221,3 +209,15 @@ def shopify_scan(base, max_pages=120):
     elif last:
         print("  RAW " + json.dumps({k: last.get(k) for k in ("title", "vendor", "product_type", "tags", "options")},
                                      ensure_ascii=False)[:900])
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--shopify"]:
+        for base in sys.argv[2:]:
+            shopify_scan(base)
+        sys.exit(0)
+    for base in sys.argv[1:]:
+        try:
+            probe(base)
+        except Exception as error:  # noqa: BLE001
+            print(f"probe failed: {error}")
