@@ -218,13 +218,12 @@ struct WardrobePressStyle: ButtonStyle {
 /// `onAction` isn't compared, so it must not rely on values that change with the screen.
 struct WardrobeShelfItem: View, Equatable {
     let garment: Garment
-    let slot: CGSize
-    let hangs: Bool
+    let size: CGSize
     let namespace: Namespace.ID
     let onAction: (WardrobeItemAction) -> Void
 
     static func == (lhs: WardrobeShelfItem, rhs: WardrobeShelfItem) -> Bool {
-        lhs.garment === rhs.garment && lhs.slot == rhs.slot && lhs.hangs == rhs.hangs && lhs.namespace == rhs.namespace
+        lhs.garment === rhs.garment && lhs.size == rhs.size && lhs.namespace == rhs.namespace
     }
 
     var body: some View {
@@ -233,8 +232,8 @@ struct WardrobeShelfItem: View, Equatable {
             WardrobePhoto(source: .init(garment), isUnavailable: garment.isCurrentlyUnavailable) {
                 CloudKitImageSyncService.shared.ensureLocalMainImage(for: garment)
             }
+            .frame(width: size.width, height: size.height)
             .matchedTransitionSource(id: source, in: namespace)
-            .frame(width: slot.width, height: slot.height, alignment: hangs ? .top : .bottom)
             .contentShape(Rectangle())
         }
         .buttonStyle(WardrobePressStyle())
@@ -280,14 +279,11 @@ struct WardrobeGridItem: View, Equatable {
 
     private var tile: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    WardrobePhoto(source: .init(garment), isUnavailable: garment.isCurrentlyUnavailable) {
-                        CloudKitImageSyncService.shared.ensureLocalMainImage(for: garment)
-                    }
-                    .matchedTransitionSource(id: source, in: namespace)
-                }
+            WardrobePhoto(source: .init(garment), isUnavailable: garment.isCurrentlyUnavailable) {
+                CloudKitImageSyncService.shared.ensureLocalMainImage(for: garment)
+            }
+            .aspectRatio(GarmentPhotoFraming.tileAspect, contentMode: .fit)
+            .matchedTransitionSource(id: source, in: namespace)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(garment.displayTitle)
                     .font(.caption.weight(.semibold))
