@@ -6,6 +6,11 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
+## 2026-12-27 — Scrolling from the background and one size for wardrobe photos
+- **Did:** `scrollsFromEmptySpace()` on the content of the wardrobe's scroll views; main photos with a background are framed around the garment (`ImageStore.loadGarment`, `GarmentPhotoFraming.frame(around:photo:)`), so the garment is as large as a cutout.
+- **Why:** Dor could scroll the wardrobe only from a photo. A cutout was trimmed to the garment while an uncut photo kept its whole frame, so the garment in it looked small.
+- **Watch:** Put `scrollsFromEmptySpace()` on the content, not on the `ScrollView`: behind the scroll view it would take the touches away from it. The cause was reasoned from the code, not reproduced. Changing how a wardrobe photo is framed needs a new `Miniature.fileSuffix`, or the old copies in Caches stay. Vision's mask fails in the Simulator; the whole photo is shown then and is not stored. Only the main photo is framed: a label or a detail photo has no garment to find.
+
 ## 2026-12-27 — The wardrobe answers a tap at once
 - **Did:** `WardrobeRails` and `WardrobeGarmentGrid` are `Equatable` views; chips rebuild at once and only typing is debounced; `WearHistoryService.latestWearMap(in:)` reads off-main; `prepareQuestion` runs on `didEnterBackground`; `WardrobeShelf.order` / `moving` hold the user's order; `WardrobeShelfPage` has its own state for type and category.
 - **Why:** all filters shared the search field's 0.2 s debounce, which felt like a slow tap, and any change of state on the screen rebuilt every visible rail. Found by reading, not measured.

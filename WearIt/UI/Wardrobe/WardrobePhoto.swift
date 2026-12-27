@@ -30,6 +30,8 @@ enum WardrobePhotoLoader {
         /// Only for old garments that have no photo file at all.
         let legacyData: Data?
         let icon: String
+        /// Only the main photo is framed around the garment. A label or a detail stays whole.
+        let isMainPhoto: Bool
 
         init(_ garment: Garment) {
             garmentID = garment.id
@@ -37,6 +39,7 @@ enum WardrobePhotoLoader {
             thumbnailPath = garment.thumbnailPath
             legacyData = garment.imagePath == nil && garment.thumbnailPath == nil ? garment.imageData : nil
             icon = garment.category.icon
+            isMainPhoto = true
         }
 
         /// One of the garment's other photos.
@@ -46,6 +49,7 @@ enum WardrobePhotoLoader {
             thumbnailPath = photoPath == garment.imagePath ? garment.thumbnailPath : nil
             legacyData = nil
             icon = garment.category.icon
+            isMainPhoto = photoPath == garment.imagePath
         }
     }
 
@@ -93,10 +97,10 @@ enum WardrobePhotoLoader {
         if let cached = cached(source, detail: detail, isDark: isDark) {
             return Output(image: cached, isMissingPhoto: false)
         }
-        let main = source.imagePath.flatMap { mainPhoto(path: $0, detail: detail) }
+        let main = source.imagePath.flatMap { stored(path: $0, isMain: source.isMainPhoto, detail: detail) }
         let isMissing = main == nil && source.imagePath != nil
         guard let photo = main
-                ?? source.thumbnailPath.flatMap({ ImageStore.loadMiniature(path: $0, size: .wardrobe) })
+                ?? source.thumbnailPath.flatMap({ ImageStore.loadMiniature(path: $0, size: .wardrobe, isStandIn: true) })
                 ?? source.legacyData.flatMap({ ImageStore.downsample(data: $0, maxPixelSize: maxPixelSize(detail)) })
         else { return Output(image: nil, isMissingPhoto: isMissing) }
 
@@ -113,8 +117,9 @@ enum WardrobePhotoLoader {
         detail == .page ? 1200 : ImageStore.Miniature.wardrobe.rawValue
     }
 
-    private static func mainPhoto(path: String, detail: Detail) -> UIImage? {
+    private static func stored(path: String, isMain: Bool, detail: Detail) -> UIImage? {
         guard detail == .page else { return ImageStore.loadMiniature(path: path, size: .wardrobe) }
+        if isMain { return ImageStore.loadGarment(path: path, maxPixelSize: maxPixelSize(detail))?.image }
         return ImageStore.fileURL(path: path)
             .flatMap { ImageStore.downsample(url: $0, maxPixelSize: maxPixelSize(detail)) }
             .map(GarmentPhotoFraming.trimmed)
@@ -122,12 +127,13 @@ enum WardrobePhotoLoader {
 
     private static func styled(_ photo: UIImage, isDark: Bool) -> UIImage {
         let size = CGSize(width: photo.size.width * photo.scale, height: photo.size.height * photo.scale)
-        let margin = (max(size.width, size.height) * 0.04).rounded()
+        let isCutout = GarmentPhotoFraming.isCutout(photo)
+        // Room for the shadow. A picture has none, and a margin would make it smaller than a cutout.
+        let margin = isCutout ? (max(size.width, size.height) * 0.04).rounded() : 0
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
         let canvas = CGSize(width: size.width + margin * 2, height: size.height + margin * 2)
-        let isCutout = GarmentPhotoFraming.isCutout(photo)
         return UIGraphicsImageRenderer(size: canvas, format: format).image { renderer in
             let rect = CGRect(origin: CGPoint(x: margin, y: margin), size: size)
             if !isCutout {

@@ -43,6 +43,7 @@ struct GarmentDetailView: View {
                     .padding(.horizontal, DS.Spacing.lg)
             }
             .padding(.bottom, DS.Spacing.xl)
+            .scrollsFromEmptySpace()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { buildLookButton }
         .background(alignment: .top) { tint }

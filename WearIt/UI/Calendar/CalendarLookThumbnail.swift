@@ -68,7 +68,7 @@ actor CalendarLookRenderer {
             var photo = piece.imagePath.flatMap { ImageStore.loadMiniature(path: $0, size: size.photo) }
             if photo == nil {
                 if piece.imagePath != nil { missing.append(piece.garmentID) }
-                photo = piece.thumbnailPath.flatMap { ImageStore.loadMiniature(path: $0, size: size.photo) }
+                photo = piece.thumbnailPath.flatMap { ImageStore.loadMiniature(path: $0, size: size.photo, isStandIn: true) }
             }
             layers.append((piece, frame, photo))
         }

@@ -231,6 +231,7 @@ struct WardrobeShelfRow<Header: View, Item: View>: View {
                     }
                 }
                 .padding(.horizontal, DS.Spacing.md)
+                .scrollsFromEmptySpace()
             }
             .frame(height: slot.height)
             if !group.shelf.hangs { rail }

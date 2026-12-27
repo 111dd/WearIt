@@ -154,6 +154,22 @@ enum GarmentCutoutService {
         return CutoutResult(candidates: candidates, selectedIndex: selectedIndex, issues: issues)
     }
 
+    // MARK: - Where the garment is
+
+    /// The garment's place in a photo that keeps its background (normalized, top-left origin),
+    /// nil when nothing stands out. Reads the mask only, so a small copy is enough.
+    /// Throws when the photo couldn't be examined, for example in the Simulator.
+    static func garmentBox(in image: CGImage) throws -> CGRect? {
+        let foreground = VNGenerateForegroundInstanceMaskRequest()
+        try VNImageRequestHandler(cgImage: image, orientation: .up, options: [:]).perform([foreground])
+        guard let observation = foreground.results?.first,
+              let stats = InstanceStats(observation.instanceMask) else { return nil }
+        let main = IndexSet(stats.mainInstances(clutterRatio: clutterRatio))
+        // A speck is more likely something else in the room than the garment.
+        guard stats.coverage(of: main) >= 0.03 else { return nil }
+        return stats.boundingBox(of: main)
+    }
+
     // MARK: - Body bands
 
     private struct Band {
