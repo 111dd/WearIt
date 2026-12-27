@@ -90,8 +90,134 @@ def probe(base):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--shopify"]:
+        for base in sys.argv[2:]:
+            shopify_scan(base)
+        sys.exit(0)
     for base in sys.argv[1:]:
         try:
             probe(base)
         except Exception as error:  # noqa: BLE001
             print(f"probe failed: {error}")
+
+
+def shopify_scan(base, max_pages=120):
+    """Pages through /products.json and summarizes what build_catalog would store for the app."""
+    from collections import Counter
+    base = base.rstrip("/")
+    print(f"\n===== shopify scan {base}")
+    cache, fetch = {}, bc.fetch
+
+    def cached(url, accept="*/*"):
+        if url not in cache:
+            cache[url] = fetch(url, accept=accept)
+        return cache[url]
+
+    bc.fetch = cached
+    started, total, pages = time.time(), 0, 0
+    options, types, vendors, tags = Counter(), Counter(), Counter(), Counter()
+    for page in range(1, max_pages + 1):
+        state, body = status_of(f"{base}/products.json?limit=250&page={page}", "application/json")
+        if not body:
+            print(f"page {page}: {state}")
+            break
+        batch = json.loads(body).get("products") or []
+        if not batch:
+            break
+        pages, total = page, total + len(batch)
+        for item in batch:
+            options.update(o.get("name", "") for o in item.get("options", []))
+            types[item.get("product_type") or ""] += 1
+            vendors[item.get("vendor") or ""] += 1
+            if isinstance(item.get("tags"), list):
+                tags.update(item["tags"])
+        time.sleep(1)
+    print(f"products: {total} in {pages} pages, {round(time.time() - started)} s")
+    print(f"options: {options.most_common(8)}")
+    print(f"product types: {types.most_common(30)}")
+    print(f"vendors: {vendors.most_common(15)}")
+    print(f"tags: {tags.most_common(60)}")
+    products = bc.shopify_products({"id": "probe", "base": base, "delaySeconds": 0}, []) or []
+    bc.fetch = fetch
+    genders, reasons = Counter(), Counter()
+    for p in products:
+        genders[p.get("gender")] += 1
+        reasons[bc.unusable_reason(p)] += 1
+    print(f"stored by build_catalog: {len(products)}; gender guesses: {genders.most_common()}")
+    print(f"unusable reasons: {reasons.most_common()}")
+    step = max(1, len(products) // 5)
+    for p in products[::step][:5]:
+        print("  ITEM " + json.dumps({k: p.get(k) for k in ("title", "brand", "color", "sizes", "inStockSizes", "price",
+                                                          "originalPrice", "gender", "categoryPath", "available")},
+                                      ensure_ascii=False)[:700] + f" images={len(p.get('images') or [])}")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--shopify"]:
+        for base in sys.argv[2:]:
+            shopify_scan(base)
+        sys.exit(0)
+    for base in sys.argv[1:]:
+        try:
+            probe(base)
+        except Exception as error:  # noqa: BLE001
+            print(f"probe failed: {error}")
+
+
+def shopify_scan(base, max_pages=120):
+    """Pages through /products.json like build_catalog does and summarizes what the app would get."""
+    from collections import Counter
+    base = base.rstrip("/")
+    print(f"\n===== shopify scan {base}")
+    started, total, pages, last = time.time(), 0, 0, None
+    options, types, vendors, tags, genders, reasons = (Counter() for _ in range(6))
+    store = {"id": "probe", "base": base, "delaySeconds": 1.0}
+    for page in range(1, max_pages + 1):
+        state, body = status_of(f"{base}/products.json?limit=250&page={page}", "application/json")
+        if not body:
+            print(f"page {page}: {state}")
+            break
+        batch = json.loads(body).get("products") or []
+        if not batch:
+            break
+        pages, total = page, total + len(batch)
+        for item in batch:
+            options.update(o.get("name", "") for o in item.get("options", []))
+            types[item.get("product_type") or ""] += 1
+            vendors[item.get("vendor") or ""] += 1
+            tags.update((item.get("tags") or [])[:8] if isinstance(item.get("tags"), list) else [])
+        last = batch[0]
+        time.sleep(1)
+    print(f"products: {total} in {pages} pages, {round(time.time() - started)} s")
+    print(f"options: {options.most_common(8)}")
+    print(f"product types: {types.most_common(25)}")
+    print(f"vendors: {vendors.most_common(15)}")
+    print(f"tags: {tags.most_common(40)}")
+    # The real mapping of the first 3 pages, as build_catalog stores it.
+    orig = bc.shopify_products
+    sample = []
+    try:
+        data_pages = 3
+        store_small = dict(store)
+        import types as _t  # noqa: F401
+        for page in range(1, data_pages + 1):
+            pass
+        products = orig(store_small, [])[:750] if total <= 2500 else None
+    except Exception as error:  # noqa: BLE001
+        products = None
+        print(f"mapping failed: {error}")
+    if products:
+        for p in products:
+            p.setdefault("currency", "ILS")
+            genders[p.get("gender")] += 1
+            reasons[bc.unusable_reason(p)] += 1
+        sample = products[:3]
+        print(f"gender guesses: {genders.most_common()}")
+        print(f"unusable reasons: {reasons.most_common()}")
+        for p in sample:
+            print("  ITEM " + json.dumps({k: p.get(k) for k in ("title", "brand", "color", "sizes", "inStockSizes", "price",
+                                                              "originalPrice", "gender", "categoryPath", "available")},
+                                          ensure_ascii=False)[:700] + f" images={len(p.get('images') or [])}")
+    elif last:
+        print("  RAW " + json.dumps({k: last.get(k) for k in ("title", "vendor", "product_type", "tags", "options")},
+                                     ensure_ascii=False)[:900])

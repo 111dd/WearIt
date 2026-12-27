@@ -13,7 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
+          python3 scripts/catalog/probe_stores.py --shopify https://renuar.co.il https://storyonline.co.il https://factory54.co.il
           python3 scripts/catalog/probe_stores.py \
-            https://www.zara.com/il/he https://www.pullandbear.com/il \
-            https://www.renuar.co.il https://www.factory54.co.il \
-            https://www.storyonline.co.il https://www.story.co.il https://www.story-online.co.il
+            https://www.zara.com/il/he/ \
+            https://www.zara.com/il/he/robots.txt \
+            https://www.pullandbear.com/il/he/
