@@ -1352,6 +1352,14 @@
 "wardrobe_layout_small" = "Small grid";
 "wardrobe_shelf_one_piece" = "Dresses & jumpsuits";
 "wardrobe_shelf_a11y_format" = "%1$@, %2$d items";
+"wardrobe_shelf_open_format" = "All %d";
+"wardrobe_shelf_move_up" = "Move up";
+"wardrobe_shelf_move_down" = "Move down";
+"wardrobe_arrange_title" = "Arrange categories";
+"wardrobe_arrange_hint" = "Drag a category to where you want it.";
+"wardrobe_arrange_reset" = "Default order";
+"wardrobe_shelf_shown_format" = "%1$d of %2$d shown";
+"wardrobe_shelf_show_all" = "Show all";
 "wardrobe_filter_unavailable_format" = "Unavailable · %d";
 "wardrobe_all_categories" = "All";
 "wardrobe_search_empty_title" = "No matching items";

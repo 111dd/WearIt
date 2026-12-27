@@ -1371,6 +1371,14 @@
 "wardrobe_layout_small" = "רשת קטנה";
 "wardrobe_shelf_one_piece" = "שמלות ואוברולים";
 "wardrobe_shelf_a11y_format" = "%1$@, %2$d פריטים";
+"wardrobe_shelf_open_format" = "הכול · %d";
+"wardrobe_shelf_move_up" = "הזזה למעלה";
+"wardrobe_shelf_move_down" = "הזזה למטה";
+"wardrobe_arrange_title" = "סידור הקטגוריות";
+"wardrobe_arrange_hint" = "גוררים קטגוריה למקום שרוצים.";
+"wardrobe_arrange_reset" = "הסדר המקורי";
+"wardrobe_shelf_shown_format" = "מוצגים %1$d מתוך %2$d";
+"wardrobe_shelf_show_all" = "הצגת הכול";
 "wardrobe_filter_unavailable_format" = "לא זמינים · %d";
 "wardrobe_all_categories" = "הכול";
 "wardrobe_search_empty_title" = "לא נמצאו פריטים מתאימים";

@@ -202,12 +202,13 @@ struct WardrobeChip: View {
 // MARK: - Items
 
 /// Answers the finger right away, before the page opens.
-private struct WardrobePressStyle: ButtonStyle {
+struct WardrobePressStyle: ButtonStyle {
+    var scale: CGFloat = 0.94
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1)
             .opacity(configuration.isPressed ? 0.75 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
@@ -301,5 +302,48 @@ struct WardrobeGridItem: View, Equatable {
             .padding(.trailing, 36)
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// Garments with their names, in columns. Compared like `WardrobeRails`, with the same
+/// rule for `onAction`.
+struct WardrobeGarmentGrid: View, Equatable {
+    let garments: [Garment]
+    let isSmall: Bool
+    /// Keeps the zoom apart when the same garment is on the screen below.
+    let screen: String
+    let namespace: Namespace.ID
+    let onAction: (WardrobeItemAction, Garment) -> Void
+
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    static func == (lhs: WardrobeGarmentGrid, rhs: WardrobeGarmentGrid) -> Bool {
+        lhs.garments == rhs.garments && lhs.isSmall == rhs.isSmall
+            && lhs.screen == rhs.screen && lhs.namespace == rhs.namespace
+    }
+
+    var body: some View {
+        LazyVGrid(columns: columns, spacing: DS.Spacing.md) {
+            ForEach(garments) { garment in
+                WardrobeGridItem(garment: garment, screen: screen, namespace: namespace) {
+                    onAction($0, garment)
+                }
+                .equatable()
+            }
+        }
+        .padding(.horizontal, DS.Spacing.md)
+        .padding(.top, DS.Spacing.xs)
+        .padding(.bottom, 100)
+    }
+
+    private var columns: [GridItem] {
+        if dynamicTypeSize.isAccessibilitySize { return [GridItem(.flexible())] }
+        if horizontalSizeClass == .regular {
+            return [GridItem(.adaptive(minimum: isSmall ? 140 : 180, maximum: isSmall ? 200 : 260),
+                             spacing: DS.Grid.columnSpacing, alignment: .top)]
+        }
+        return Array(repeating: GridItem(.flexible(minimum: 0), spacing: DS.Grid.columnSpacing, alignment: .top),
+                     count: isSmall ? 3 : 2)
     }
 }

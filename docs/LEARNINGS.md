@@ -6,6 +6,11 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
+## 2026-12-27 — The wardrobe answers a tap at once
+- **Did:** `WardrobeRails` and `WardrobeGarmentGrid` are `Equatable` views; chips rebuild at once and only typing is debounced; `WearHistoryService.latestWearMap(in:)` reads off-main; `prepareQuestion` runs on `didEnterBackground`; `WardrobeShelf.order` / `moving` hold the user's order; `WardrobeShelfPage` has its own state for type and category.
+- **Why:** all filters shared the search field's 0.2 s debounce, which felt like a slow tap, and any change of state on the screen rebuilt every visible rail. Found by reading, not measured.
+- **Watch:** the closures of the compared views aren't compared: they may read `@State`, `@AppStorage` and the store, never `allGarments`. After a delete call `applyFilters()` directly; `rebuildVisibleGarments()` can wait for the history while the deleted item is still on screen. Read `WeatherCenter.shared` in the wardrobe, don't observe it there. Replaces the 2026-12-24 note that the question waits for 5 quiet seconds.
+
 ## 2026-12-27 — Photos of a shop card page in place
 - **Did:** `ShopCardPhotos` (paging `ScrollView`) replaced the single card photo; `ShopProductPhotoService` streams `Photo` (image + address) so the pager knows which photo the first page chose and does not show it twice; `ShopLayout` switches `ShopPickCard` between large, grid and list.
 - **Why:** seeing another angle meant opening the details page, and one card per screen is not how everyone wants to browse.
