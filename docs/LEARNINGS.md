@@ -6,6 +6,11 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
+## 2026-12-27 — A shop card is about the item
+- **Did:** `ShopPickCard` is a full-width photo with the text and buttons under it; `ShopProductImage(isCard: true)` asks for a sharper photo with the item centered (`ShopPhotoFraming`) and drops it when the card scrolls away.
+- **Why:** the item was 104 pt wide next to six lines of text, and shops leave different margins, so items looked small and off-center.
+- **Watch:** card photos are about 4 MB each when decoded: keep the `onDisappear` release and the service's cache limit. The crop runs only on a plain background and never crops a side where the photo already cuts the item; when unsure it only trims the 3:4 shop photo to the 4:5 card. Keep the low contrast limit, or white clothes on white are cropped to their print.
+
 ## 2026-12-24 — What RootView observes, every tab pays for
 - **Did:** `RootView` no longer observes `CloudKitSyncMonitor` or `WeatherCenter`; the wardrobe's path lives in `WardrobeNavigation`, read only by `WardrobeNavigationStack`; chips there are plain; work for a page starts after the zoom (`WardrobeNavigation.transition`).
 - **Why:** An `@EnvironmentObject` redraws its view on every publish, used in the body or not. `RootView` builds new tab values, and a tab with a reference type in `@State` never compares equal, so each sync event redrew all tabs. Found by reading the code and Dor's log, not measured.
