@@ -998,7 +998,7 @@ struct ShopPicksView: View {
     }
 
     private var pickList: some View {
-        LazyVStack(spacing: DS.Spacing.sm) {
+        LazyVStack(spacing: DS.Spacing.lg) {
             if mode == .browse {
                 ForEach(browseSections) { section in
                     Label(section.category.title, systemImage: section.category.icon)
@@ -1568,71 +1568,117 @@ struct ShopPickCard: View {
     var onShowCompanionDetails: (PurchaseScorer.Pick) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-            HStack(alignment: .top, spacing: DS.Spacing.sm) {
-                Button(action: onShowDetails) {
-                    ShopProductImage(product: pick.product, preferProductOnly: preferProductOnlyPhotos, canRetry: false)
-                        .frame(width: 104, height: 138)
-                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+        VStack(alignment: .leading, spacing: 0) {
+            photo
+            VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+                info
+                actions
+                if let preview = pick.preview, preview.ownedGarmentIDs.allSatisfy({ id in garments.contains { $0.id == id } }) {
+                    ShopLookPreview(
+                        pick: pick, preview: preview, garments: garments,
+                        preferProductOnlyPhotos: preferProductOnlyPhotos,
+                        onOpenCompanion: onOpenCompanion,
+                        onToggleSaveCompanion: onToggleSaveCompanion,
+                        onDismissCompanion: onDismissCompanion,
+                        onBoughtCompanion: onBoughtCompanion,
+                        isCompanionSaved: isCompanionSaved,
+                        onShowCompanionDetails: onShowCompanionDetails
+                    )
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(pick.product.title + ", " + String(localized: "shop_details_title"))
-
-                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                    if pick.intent == .nextSeason {
-                        Text(String(localized: "shop_filter_next_season"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    Text(sourceLine)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Text(pick.product.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(2)
-                    priceRow
-                    ShopMatchBadge(match: pick.match)
-                    if let wears = ShopPicksEngine.wearsText(pick) {
-                        Label(wears, systemImage: "repeat")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    ForEach(pick.reasons.filter { $0 != .checkSize }.prefix(2), id: \.self) { reason in
-                        Text(ShopPicksEngine.reasonText(reason))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if pick.reasons.contains(.checkSize) {
-                        Text(String(localized: "shop_reason_check_size"))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 0)
             }
-            if let preview = pick.preview, preview.ownedGarmentIDs.allSatisfy({ id in garments.contains { $0.id == id } }) {
-                ShopLookPreview(
-                    pick: pick, preview: preview, garments: garments,
-                    preferProductOnlyPhotos: preferProductOnlyPhotos,
-                    onOpenCompanion: onOpenCompanion,
-                    onToggleSaveCompanion: onToggleSaveCompanion,
-                    onDismissCompanion: onDismissCompanion,
-                    onBoughtCompanion: onBoughtCompanion,
-                    isCompanionSaved: isCompanionSaved,
-                    onShowCompanionDetails: onShowCompanionDetails
-                )
-            }
-            actions
+            .padding(DS.Spacing.sm)
         }
-        .dsCard(padding: DS.Spacing.sm)
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+        .contentSurface()
         .contextMenu {
             Button(action: onShowDetails) { Label(String(localized: "shop_details_title"), systemImage: "photo.on.rectangle") }
             Button(action: onOpen) { Label(String(localized: "shop_action_open"), systemImage: "arrow.up.right.square") }
             Button(action: onBought) { Label(String(localized: "shop_action_bought"), systemImage: "bag.badge.plus") }
             Button(role: .destructive, action: onDismiss) { Label(String(localized: "shop_action_dismiss"), systemImage: "hand.thumbsdown") }
         }
+        // One readable column on iPad.
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The item fills the width of the card. Only the corners carry controls, so nothing covers it.
+    private var photo: some View {
+        let count = photoCount
+        return Button(action: onShowDetails) {
+            ShopProductImage(product: pick.product, preferProductOnly: preferProductOnlyPhotos, canRetry: false, isCard: true)
+                .aspectRatio(ShopPhotoFraming.cardAspect, contentMode: .fit)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(pick.product.title + ", " + (count > 1
+            ? String(format: String(localized: "shop_details_all_photos_format"), count)
+            : String(localized: "shop_details_title")))
+        .overlay(alignment: .bottomTrailing) {
+            if count > 1 {
+                Label("\(count)", systemImage: "photo.on.rectangle")
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .padding(.horizontal, DS.Spacing.xs)
+                    .padding(.vertical, DS.Spacing.xxs)
+                    .background(DS.Surface.content.opacity(0.9), in: Capsule())
+                    .padding(DS.Spacing.sm)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button(action: onToggleSave) {
+                Image(systemName: isSaved ? "heart.fill" : "heart")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(isSaved ? DS.Accent.love : Color.primary)
+                    .frame(width: 44, height: 44)
+                    .background(DS.Surface.content.opacity(0.9), in: Circle())
+                    .overlay { Circle().strokeBorder(Color.primary.opacity(0.08)) }
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(DS.Spacing.sm)
+            .accessibilityLabel(String(localized: isSaved ? "shop_action_unsave" : "shop_action_save"))
+        }
+    }
+
+    /// Name, price, fit and the best reason. The other reasons, the estimated wears and the size
+    /// notes are on the details page.
+    private var info: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+            if pick.intent == .nextSeason {
+                Text(String(localized: "shop_filter_next_season"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+            Text(sourceLine)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(pick.product.title)
+                .font(.headline)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.Spacing.sm) {
+                    priceRow.fixedSize()
+                    Spacer(minLength: 0)
+                    ShopMatchBadge(match: pick.match).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                    priceRow
+                    ShopMatchBadge(match: pick.match)
+                }
+            }
+            if let reason = pick.reasons.first(where: { $0 != .checkSize }).map(ShopPicksEngine.reasonText)
+                ?? ShopPicksEngine.wearsText(pick) {
+                Text(reason)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// "Terminal X · Nike", or just the store when the brand is the store.
@@ -1646,7 +1692,7 @@ struct ShopPickCard: View {
     private var priceRow: some View {
         HStack(spacing: DS.Spacing.xxs) {
             if let price = pick.product.priceText {
-                Text(price).font(.subheadline.weight(.semibold))
+                Text(price).font(.title3.weight(.semibold))
             }
             if let percent = pick.product.discountPercent, let original = pick.product.originalPriceText {
                 Text(original)
@@ -1661,50 +1707,49 @@ struct ShopPickCard: View {
     }
 
     private var actions: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-            Button(action: onShowDetails) {
-                let count = photoCount
-                Label(count > 1 ? String(format: String(localized: "shop_details_all_photos_format"), count) : String(localized: "shop_details_title"),
-                    systemImage: "photo.on.rectangle")
-                    .font(.caption.weight(.medium))
-                    .frame(minHeight: 44)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Spacing.xs) {
+                openButton
+                boughtButton.fixedSize(horizontal: true, vertical: false)
+                dismissButton.fixedSize(horizontal: true, vertical: false)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: DS.Spacing.md) {
-                    openButton.fixedSize(horizontal: true, vertical: true)
-                    Spacer(minLength: DS.Spacing.xs)
-                    purchaseButton.fixedSize(horizontal: true, vertical: true)
-                }
-                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                    openButton
-                    purchaseButton
-                }
-            }
-            HStack(spacing: DS.Spacing.md) {
-                Button(action: onToggleSave) {
-                    Label(String(localized: isSaved ? "shop_action_unsave" : "shop_action_save"), systemImage: isSaved ? "heart.fill" : "heart")
-                        .font(.caption)
-                        .foregroundStyle(isSaved ? Color.pink : Color.secondary)
-                        .frame(minHeight: 44)
-                }
-                Spacer(minLength: DS.Spacing.xs)
-                Button(action: onDismiss) {
-                    Text(String(localized: "shop_action_dismiss"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(minHeight: 44)
-                }
+            VStack(spacing: DS.Spacing.xs) {
+                openButton
+                boughtButton
+                dismissButton
             }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
     }
 
     private var openButton: some View {
         Button(action: onOpen) {
             Label(String(localized: "shop_action_open"), systemImage: "arrow.up.right.square")
-                .font(.caption.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: 44)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DS.Accent.onFill)
+                .padding(.horizontal, DS.Spacing.sm)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: DS.Radius.button, style: .continuous))
+        }
+    }
+
+    private var boughtButton: some View {
+        smallAction(String(localized: "shop_action_bought"), icon: "bag.badge.plus", action: onBought)
+    }
+
+    private var dismissButton: some View {
+        smallAction(String(localized: "shop_action_dismiss"), icon: "hand.thumbsdown", action: onDismiss)
+    }
+
+    private func smallAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: DS.Spacing.xxs) {
+                Image(systemName: icon).font(.body)
+                Text(title).font(.caption2.weight(.medium))
+            }
+            .padding(.horizontal, DS.Spacing.xs)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: DS.Radius.button, style: .continuous))
         }
     }
 
@@ -1715,15 +1760,6 @@ struct ShopPickCard: View {
                   url.host != nil else { return nil }
             return url
         }).count
-    }
-
-    private var purchaseButton: some View {
-        Button(action: onBought) {
-            Label(String(localized: "shop_action_bought"), systemImage: "bag.badge.plus")
-                .font(.caption.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: 44)
-        }
     }
 }
 
@@ -1739,6 +1775,8 @@ private struct ShopLookPreview: View {
     let onBoughtCompanion: (PurchaseScorer.Pick) -> Void
     let isCompanionSaved: (PurchaseScorer.Pick) -> Bool
     let onShowCompanionDetails: (PurchaseScorer.Pick) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isExpanded = false
 
     private var owned: [Garment] {
         let byID = Dictionary(garments.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -1747,32 +1785,52 @@ private struct ShopLookPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-            Label(title, systemImage: "square.grid.2x2")
+            // Closed at first: the card is about the item.
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: DS.Spacing.xs) {
+                    Label(title, systemImage: "square.grid.2x2")
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
                 .font(.caption.weight(.semibold))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: DS.Spacing.xs) {
-                    productTile(pick.product)
-                    ForEach(owned) { garment in
-                        VStack(spacing: DS.Spacing.xxs) {
-                            DSGarmentThumbnail(garment, size: .small)
-                            Text(String(localized: "shop_preview_owned"))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(String(localized: isExpanded ? "planner_details_expanded" : "planner_details_collapsed"))
+            if isExpanded {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: DS.Spacing.xs) {
+                        productTile(pick.product)
+                        ForEach(owned) { garment in
+                            VStack(spacing: DS.Spacing.xxs) {
+                                DSGarmentThumbnail(garment, size: .small)
+                                Text(String(localized: "shop_preview_owned"))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(garment.displayTitle + ", " + String(localized: "shop_preview_owned"))
                         }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(garment.displayTitle + ", " + String(localized: "shop_preview_owned"))
-                    }
-                    ForEach(preview.companions) { companion in
-                        productTile(companion.product)
-                        .accessibilityLabel(companion.product.title)
+                        ForEach(preview.companions) { companion in
+                            productTile(companion.product)
+                            .accessibilityLabel(companion.product.title)
+                        }
                     }
                 }
-            }
-            ForEach(preview.companions) { companion in
-                companionRow(companion)
+                ForEach(preview.companions) { companion in
+                    companionRow(companion)
+                }
             }
         }
-        .padding(DS.Spacing.xs)
+        .padding(.horizontal, DS.Spacing.xs)
+        .padding(.bottom, isExpanded ? DS.Spacing.xs : 0)
         .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
     }
 
@@ -1863,6 +1921,8 @@ struct ShopProductImage: View {
     let product: ShopProduct
     var preferProductOnly = true
     var canRetry = true
+    /// The large photo of a card, with the item centered and no border around it.
+    var isCard = false
     @State private var image: UIImage?
     @State private var isLoading = true
     @State private var retry = 0
@@ -1874,12 +1934,12 @@ struct ShopProductImage: View {
         ZStack {
             Color(.secondarySystemBackground)
             if let image {
-                Image(uiImage: image).resizable().scaledToFit().padding(4)
+                Image(uiImage: image).resizable().scaledToFit().padding(isCard ? 0 : 4)
             } else if isLoading {
                 ProgressView().accessibilityLabel(String(localized: "shop_loading"))
             } else {
                 VStack(spacing: 4) {
-                    Image(systemName: product.category.icon).foregroundStyle(.secondary)
+                    Image(systemName: product.category.icon).font(isCard ? .largeTitle : .body).foregroundStyle(.secondary)
                     if canRetry {
                         Button { retry += 1 } label: { Image(systemName: "arrow.clockwise").frame(minWidth: 44, minHeight: 44) }
                             .buttonStyle(.borderless)
@@ -1892,7 +1952,7 @@ struct ShopProductImage: View {
             image = nil; isLoading = true
             defer { if !Task.isCancelled { isLoading = false } }
             for attempt in 0..<2 {
-                let stream = await ShopProductPhotoService.shared.images(for: product, preferProductOnly: preferProductOnly)
+                let stream = await ShopProductPhotoService.shared.images(for: product, preferProductOnly: preferProductOnly, forCard: isCard)
                 for await photo in stream {
                     guard !Task.isCancelled else { return }
                     image = photo
@@ -1901,6 +1961,8 @@ struct ShopProductImage: View {
                 if attempt == 0 { try? await Task.sleep(for: .seconds(3)) }
             }
         }
+        // A long list of large photos would fill the memory; the service still has the recent ones.
+        .onDisappear { if isCard { image = nil; isLoading = true } }
     }
 }
 

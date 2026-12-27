@@ -23,6 +23,7 @@ actor ShopProductPhotoService {
         let urls: [URL]
         let productOnly: Bool
         var maxSide = 480
+        var framed = false
     }
     private struct Cached {
         let image: UIImage?
@@ -49,14 +50,15 @@ actor ShopProductPhotoService {
     private var previewed: Set<UUID> = []
     private var refining: Set<UUID> = []
 
-    func images(for product: ShopProduct, preferProductOnly: Bool) -> AsyncStream<UIImage> {
+    /// `forCard` returns a sharper photo with the item centered (`ShopPhotoFraming`).
+    func images(for product: ShopProduct, preferProductOnly: Bool, forCard: Bool = false) -> AsyncStream<UIImage> {
         var urls: [URL] = []
         for raw in [product.imageURL?.absoluteString].compactMap({ $0 }) + (product.item.images ?? []) {
             guard let url = URL(string: raw), Self.isWebURL(url), !urls.contains(url) else { continue }
             urls.append(url)
             if urls.count == 6 { break }
         }
-        return images(for: Key(urls: urls, productOnly: preferProductOnly))
+        return images(for: Key(urls: urls, productOnly: preferProductOnly, maxSide: forCard ? 1200 : 480, framed: forCard))
     }
 
     /// Each gallery page requests its exact source angle through the same bounded queue.
@@ -113,7 +115,7 @@ actor ShopProductPhotoService {
             activeLoads += 1
             let requestID = request.id
             let task = Task.detached(priority: .userInitiated) {
-                let image = await Self.load(urls: key.urls, productOnly: key.productOnly, maxSide: key.maxSide) { image in
+                let image = await Self.load(key) { image in
                     await self.publish(image, key: key, id: requestID)
                     if key.productOnly && key.urls.count > 1 { await self.waitToRefine(requestID) }
                 }
@@ -161,22 +163,25 @@ actor ShopProductPhotoService {
         }
     }
 
-    nonisolated private static func load(urls: [URL], productOnly: Bool, maxSide: Int,
-        onPreview: @Sendable (UIImage) async -> Void) async -> UIImage? {
+    nonisolated private static func load(_ key: Key, onPreview: @Sendable (UIImage) async -> Void) async -> UIImage? {
         var deadline = Date().addingTimeInterval(22)
         var fallback: UIImage?
-        for url in urls {
+        for url in key.urls {
             guard !Task.isCancelled, Date() < deadline else { return fallback }
             do {
                 let data = try await previewData(url, timeout: fallback == nil ? 6 : 2, deadline: deadline)
                 try Task.checkCancellation()
-                guard let image = downsample(data, maxSide: maxSide), let cg = image.cgImage else { continue }
-                if fallback == nil {
+                guard let source = downsample(data, maxSide: key.maxSide), let cg = source.cgImage else { continue }
+                let isFirst = fallback == nil
+                if isFirst {
+                    let image = key.framed ? ShopPhotoFraming.framed(source) : source
                     fallback = image
                     await onPreview(image)
                     deadline = min(deadline, Date().addingTimeInterval(3))
                 }
-                if !productOnly || looksLikeProductPhoto(cg) { return image }
+                guard !key.productOnly || looksLikeProductPhoto(cg) else { continue }
+                if isFirst { return fallback }
+                return key.framed ? ShopPhotoFraming.framed(source) : source
             } catch is CancellationError { return nil }
             catch { continue }
         }
