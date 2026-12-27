@@ -6,6 +6,11 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
+## 2026-12-27 — Shopify shops: read /products.json, and check a shop from GitHub, not the container
+- **Did:** Renuar, Factory 54 and Story in `stores.json`; `probe_stores.py` reports robots, sitemaps, sample pages and a Shopify scan; `genderCollections`, `excludeProductTypePattern`, `SHOPIFY_PAGE_LIMIT`.
+- **Why:** Dor wanted more shops. Shopify's JSON gives every color, size and stock state for a whole store in a few dozen requests, where a page crawl gets one variant per page.
+- **Watch:** Claude's container can't reach shops; push the probe in a temporary workflow and read the job log. Zara and Pull&Bear (Inditex) answer 403 to datacenter IPs for everything: don't try to get around it. Factory 54's titles carry no department, so without the collections ~70% of its items would be "unknown". A store's size strings can fool `mapSize` ("(M) FR 38" looked like waist 38).
+
 ## 2026-12-27 — Don't clear the window: the background stops taking touches
 - **Did:** `ClearHostView` keeps the window solid black behind the wallpaper, `ClearHostingBackground` stops before the window, and scroll views get a 1% background instead of `.clear`.
 - **Why:** every screen scrolled only when the drag started on a tile. All hosts and the window were clear and the wallpaper has `allowsHitTesting(false)`, so nothing under a finger between the cards counted as drawn. Developers report the same for clear keyboard extensions, where a nearly clear color fixes it.

@@ -20,6 +20,33 @@
       "maxSeconds": 5400,
       "delaySeconds": 1.0,
       "currency": "ILS"
+    },
+    {
+      "id": "renuar",
+      "name": "Renuar",
+      "base": "https://renuar.co.il",
+      "delaySeconds": 1.0,
+      "currency": "ILS"
+    },
+    {
+      "id": "factory54",
+      "name": "Factory 54",
+      "base": "https://factory54.co.il",
+      "delaySeconds": 1.0,
+      "currency": "ILS",
+      "genderCollections": {
+        "women": "women",
+        "men": "men"
+      },
+      "excludeProductTypePattern": "^(ביוטי|לייף סטייל|giftcard)$"
+    },
+    {
+      "id": "story",
+      "name": "Story",
+      "base": "https://storyonline.co.il",
+      "delaySeconds": 1.0,
+      "currency": "ILS",
+      "excludeProductTypePattern": "תקליט|משקפי ראיה|ספר|נר|בושם|טיפוח"
     }
   ]
 }

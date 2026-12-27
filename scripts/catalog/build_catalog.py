@@ -41,6 +41,8 @@ MAX_SITEMAPS = 60
 DESCRIPTION_LIMIT = 400
 PRICE_EVIDENCE_VERSION = 3
 PRODUCT_SITEMAP_HINT = re.compile(r"product|prod|item|catalog", re.I)
+# Pages of 250 read from a Shopify store's /products.json (Factory 54 has about 18,000 products).
+SHOPIFY_PAGE_LIMIT = 120
 # One file the phone decodes at a time. Keeps memory bounded as stores are added.
 SHARD_ITEM_LIMIT = 2500
 # App versions that read the single catalog.json decode it whole; keep that file small.
@@ -670,11 +672,40 @@ def parse_product_page(page, page_url):
 
 # MARK: - Shopify
 
+def shopify_collection_ids(store, log):
+    """{product id: gender} from the store's own department collections (`genderCollections`).
+
+    For stores whose products carry no department in their title or tags (Factory 54). A product
+    in more than one department gets no gender, as the app treats conflicting evidence."""
+    base = store["base"].rstrip("/")
+    found = {}
+    for gender, handle in (store.get("genderCollections") or {}).items():
+        for page in range(1, SHOPIFY_PAGE_LIMIT + 1):
+            try:
+                url = f"{base}/collections/{urllib.parse.quote(handle)}/products.json?limit=250&page={page}"
+                batch = json.loads(fetch(url, accept="application/json")).get("products") or []
+            except (urllib.error.URLError, TimeoutError, ValueError) as error:
+                log.append(f"collection {handle} page {page} failed: {error}")
+                break
+            if not batch:
+                break
+            for item in batch:
+                found.setdefault(item.get("id"), set()).add(gender)
+            time.sleep(store.get("delaySeconds", 1.0))
+    if store.get("genderCollections"):
+        log.append(f"department collections: {len(found)} products")
+    return {pid: next(iter(genders)) for pid, genders in found.items() if len(genders) == 1}
+
+
 def shopify_products(store, log):
     """All products of a Shopify store, or None if the store isn't Shopify."""
     base = store["base"].rstrip("/")
     products, page = [], 1
-    while page <= 40:
+    # Whole departments the app has no use for, by Shopify product type (Factory 54's beauty).
+    excluded_type = re.compile(store["excludeProductTypePattern"], re.I) if store.get("excludeProductTypePattern") else None
+    excluded = 0
+    departments = None
+    while page <= SHOPIFY_PAGE_LIMIT:
         try:
             data = json.loads(fetch(f"{base}/products.json?limit=250&page={page}", accept="application/json"))
         except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as error:
@@ -683,9 +714,16 @@ def shopify_products(store, log):
         batch = data.get("products") or []
         if not batch:
             break
+        if departments is None:
+            departments = shopify_collection_ids(store, log)
         for item in batch:
+            if excluded_type and excluded_type.search(item.get("product_type") or ""):
+                excluded += 1
+                continue
             options = [o.get("name", "").lower() for o in item.get("options", [])]
-            size_index = next((i for i, n in enumerate(options) if n in ("size", "מידה")), None)
+            # "Size", "מידה", "Shoes Size"; a bra's band and cup sizes are not the size the app matches.
+            size_index = next((i for i, n in enumerate(options)
+                               if re.search(r"size|מידה", n) and not re.search(r"band|cup", n)), None)
             color_index = next((i for i, n in enumerate(options) if n in ("color", "colour", "צבע")), None)
             variants = item.get("variants", [])
             def option(variant, index):
@@ -716,7 +754,7 @@ def shopify_products(store, log):
                 "color": color,
                 "material": None,
                 "categoryPath": path or None,
-                "gender": guess_gender(item.get("title"), path),
+                "gender": departments.get(item.get("id")) or guess_gender(item.get("title"), path),
                 "sizes": sizes,
                 "inStockSizes": in_stock,
                 "sizeAvailabilityKnown": bool(size_index is not None and color_variants) and all(isinstance(v.get("available"), bool) for v in color_variants),
@@ -729,7 +767,7 @@ def shopify_products(store, log):
             })
         page += 1
         time.sleep(store.get("delaySeconds", 1.0))
-    log.append(f"shopify: {len(products)} products")
+    log.append(f"shopify: {len(products)} products" + (f", {excluded} left out by product type" if excluded else ""))
     return products
 
 
@@ -790,13 +828,17 @@ def crawl_store(store, previous_items, country, skipped=None):
 
     shopify = None if store.get("productUrlPattern") else shopify_products(store, log)
     if shopify is not None:
-        items = []
+        items, unusable = [], {}
         for product in shopify:
             product.update(id=item_id(store["id"], product["url"]), store=store["id"], country=country, fetchedAt=stamp,
                            currency=product["currency"] or store.get("currency"))
-            if unusable_reason(product) is None:
+            reason = unusable_reason(product)
+            if reason is None:
                 items.append(product)
-        return items, {"status": "ok", "source": "shopify", "items": len(items), "log": log[-20:], "seconds": round(time.time() - started)}, {}
+            else:
+                unusable[reason] = unusable.get(reason, 0) + 1
+        return items, {"status": "ok", "source": "shopify", "items": len(items), "products": len(shopify),
+                       "skipped": unusable, "log": log[-20:], "seconds": round(time.time() - started)}, {}
 
     usable_previous = [item for item in previous_items.values() if unusable_reason(item) is None]
     robots = urllib.robotparser.RobotFileParser(f"{base}/robots.txt")
