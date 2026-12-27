@@ -13,8 +13,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          python3 scripts/catalog/probe_stores.py --shopify https://renuar.co.il https://storyonline.co.il https://factory54.co.il
-          python3 scripts/catalog/probe_stores.py \
-            https://www.zara.com/il/he/ \
-            https://www.zara.com/il/he/robots.txt \
-            https://www.pullandbear.com/il/he/
+          python3 - <<'PY'
+          import json, sys
+          sys.path.insert(0, "scripts/catalog")
+          import build_catalog as bc
+          for page in range(1, 6):
+              data = json.loads(bc.fetch(f"https://factory54.co.il/collections.json?limit=250&page={page}", accept="application/json"))
+              cols = data.get("collections") or []
+              if not cols:
+                  break
+              for c in cols:
+                  t = (c.get("title") or "") + " " + c.get("handle", "")
+                  if any(w in t.lower() for w in ("women", "men", "נשים", "גברים", "kids", "ילדים")):
+                      print(c.get("handle"), "|", c.get("title"), "|", c.get("products_count"))
+          for h in ("women", "men", "נשים", "גברים", "all-women", "all-men", "kids"):
+              try:
+                  d = json.loads(bc.fetch(f"https://factory54.co.il/collections/{h}/products.json?limit=250", accept="application/json"))
+                  print("collection", h, len(d.get("products") or []))
+              except Exception as e:
+                  print("collection", h, e)
+          PY
