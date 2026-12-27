@@ -1,0 +1,19 @@
+# Temporary: checks candidate stores from GitHub's network before they go into stores.json.
+name: Shop catalog probe
+on:
+  push:
+    branches: [claude/project-thread-rocf7d]
+    paths: [".github/workflows/catalog-probe.yml", "scripts/catalog/probe_stores.py"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 scripts/catalog/probe_stores.py \
+            https://www.zara.com/il/he https://www.pullandbear.com/il \
+            https://www.renuar.co.il https://www.factory54.co.il \
+            https://www.storyonline.co.il https://www.story.co.il https://www.story-online.co.il
