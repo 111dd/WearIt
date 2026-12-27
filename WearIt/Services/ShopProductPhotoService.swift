@@ -19,6 +19,12 @@ actor ShopProductPhotoService {
         return URLSession(configuration: configuration)
     }()
 
+    /// A loaded photo and the address it came from.
+    struct Photo {
+        let image: UIImage
+        let url: URL
+    }
+
     private struct Key: Hashable {
         let urls: [URL]
         let productOnly: Bool
@@ -26,19 +32,19 @@ actor ShopProductPhotoService {
         var framed = false
     }
     private struct Cached {
-        let image: UIImage?
+        let photo: Photo?
         let expiresAt: Date
         var lastUsed: Date
 
         var decodedBytes: Int {
-            guard let cg = image?.cgImage else { return 0 }
+            guard let cg = photo?.image.cgImage else { return 0 }
             return cg.bytesPerRow * cg.height
         }
     }
     private struct Pending {
         let id: UUID
-        var waiters: [UUID: AsyncStream<UIImage>.Continuation]
-        var preview: UIImage?
+        var waiters: [UUID: AsyncStream<Photo>.Continuation]
+        var preview: Photo?
         var task: Task<Void, Never>?
     }
     private var cache: [Key: Cached] = [:]
@@ -50,31 +56,37 @@ actor ShopProductPhotoService {
     private var previewed: Set<UUID> = []
     private var refining: Set<UUID> = []
 
-    /// `forCard` returns a sharper photo with the item centered (`ShopPhotoFraming`).
-    func images(for product: ShopProduct, preferProductOnly: Bool, forCard: Bool = false) -> AsyncStream<UIImage> {
+    /// Every photo of the product, the shop's main one first.
+    nonisolated static func photoURLs(of product: ShopProduct) -> [URL] {
         var urls: [URL] = []
         for raw in [product.imageURL?.absoluteString].compactMap({ $0 }) + (product.item.images ?? []) {
-            guard let url = URL(string: raw), Self.isWebURL(url), !urls.contains(url) else { continue }
+            guard let url = URL(string: raw), isWebURL(url), !urls.contains(url) else { continue }
             urls.append(url)
-            if urls.count == 6 { break }
         }
-        return images(for: Key(urls: urls, productOnly: preferProductOnly, maxSide: forCard ? 1200 : 480, framed: forCard))
+        return urls
+    }
+
+    /// The best photo of the product. With `cardSide` it is that many pixels long and has the item
+    /// centered (`ShopPhotoFraming`).
+    func images(for product: ShopProduct, preferProductOnly: Bool, cardSide: Int? = nil) -> AsyncStream<Photo> {
+        images(for: Key(urls: Array(Self.photoURLs(of: product).prefix(6)), productOnly: preferProductOnly,
+                        maxSide: cardSide ?? 480, framed: cardSide != nil))
     }
 
     /// Each gallery page requests its exact source angle through the same bounded queue.
     /// The caller activates only the selected page and its immediate neighbours.
-    func images(for url: URL, maxSide: Int = 1200) -> AsyncStream<UIImage> {
+    func images(for url: URL, maxSide: Int = 1200, framed: Bool = false) -> AsyncStream<Photo> {
         let urls = Self.isWebURL(url) ? [url] : []
-        return images(for: Key(urls: urls, productOnly: false, maxSide: min(1600, max(320, maxSide))))
+        return images(for: Key(urls: urls, productOnly: false, maxSide: min(1600, max(320, maxSide)), framed: framed))
     }
 
-    private func images(for key: Key) -> AsyncStream<UIImage> {
+    private func images(for key: Key) -> AsyncStream<Photo> {
         let waiter = UUID()
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             guard !Task.isCancelled, !key.urls.isEmpty else { continuation.finish(); return }
             if var entry = cache[key], entry.expiresAt > Date() {
                 entry.lastUsed = Date(); cache[key] = entry
-                if let image = entry.image { continuation.yield(image) }
+                if let photo = entry.photo { continuation.yield(photo) }
                 continuation.finish()
                 return
             }
@@ -84,7 +96,7 @@ actor ShopProductPhotoService {
             }
             if var request = pending[key] {
                 request.waiters[waiter] = continuation
-                if let image = request.preview { continuation.yield(image) }
+                if let photo = request.preview { continuation.yield(photo) }
                 pending[key] = request
             } else {
                 guard pending.count < 64 else { continuation.finish(); return }
@@ -99,7 +111,7 @@ actor ShopProductPhotoService {
         guard var request = pending[key], let continuation = request.waiters.removeValue(forKey: waiter) else { return }
         continuation.finish()
         if request.waiters.isEmpty {
-            if let image = request.preview { remember(image, for: key, lifetime: 60) }
+            if let photo = request.preview { remember(photo, for: key, lifetime: 60) }
             request.task?.cancel()
             pending[key] = nil
             queue.removeAll { $0 == key }
@@ -115,21 +127,21 @@ actor ShopProductPhotoService {
             activeLoads += 1
             let requestID = request.id
             let task = Task.detached(priority: .userInitiated) {
-                let image = await Self.load(key) { image in
-                    await self.publish(image, key: key, id: requestID)
+                let photo = await Self.load(key) { photo in
+                    await self.publish(photo, key: key, id: requestID)
                     if key.productOnly && key.urls.count > 1 { await self.waitToRefine(requestID) }
                 }
-                await self.complete(image, key: key, id: requestID)
+                await self.complete(photo, key: key, id: requestID)
             }
             pending[key]?.task = task
         }
     }
 
-    private func publish(_ image: UIImage, key: Key, id: UUID) {
+    private func publish(_ photo: Photo, key: Key, id: UUID) {
         guard var request = pending[key], request.id == id else { return }
-        request.preview = image
+        request.preview = photo
         pending[key] = request
-        for continuation in request.waiters.values { continuation.yield(image) }
+        for continuation in request.waiters.values { continuation.yield(photo) }
     }
 
     private func waitToRefine(_ id: UUID) async {
@@ -141,12 +153,12 @@ actor ShopProductPhotoService {
         refining.insert(id)
     }
 
-    private func complete(_ image: UIImage?, key: Key, id: UUID) {
+    private func complete(_ photo: Photo?, key: Key, id: UUID) {
         if previewed.remove(id) == nil { activeLoads -= 1 }
         refining.remove(id)
         defer { startQueuedLoads() }
         guard pending[key]?.id == id, let request = pending.removeValue(forKey: key) else { return }
-        let final = image ?? request.preview
+        let final = photo ?? request.preview
         remember(final, for: key, lifetime: final == nil ? 2 : 6 * 3600)
         for continuation in request.waiters.values {
             if let final { continuation.yield(final) }
@@ -154,8 +166,8 @@ actor ShopProductPhotoService {
         }
     }
 
-    private func remember(_ image: UIImage?, for key: Key, lifetime: TimeInterval) {
-        cache[key] = Cached(image: image, expiresAt: Date().addingTimeInterval(lifetime), lastUsed: Date())
+    private func remember(_ photo: Photo?, for key: Key, lifetime: TimeInterval) {
+        cache[key] = Cached(photo: photo, expiresAt: Date().addingTimeInterval(lifetime), lastUsed: Date())
         // A few gallery originals must not turn the thumbnail cache into hundreds of MB.
         while cache.count > 48 || cache.values.reduce(0, { $0 + $1.decodedBytes }) > 64 * 1024 * 1024 {
             guard let oldest = cache.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key else { break }
@@ -163,9 +175,9 @@ actor ShopProductPhotoService {
         }
     }
 
-    nonisolated private static func load(_ key: Key, onPreview: @Sendable (UIImage) async -> Void) async -> UIImage? {
+    nonisolated private static func load(_ key: Key, onPreview: @Sendable (Photo) async -> Void) async -> Photo? {
         var deadline = Date().addingTimeInterval(22)
-        var fallback: UIImage?
+        var fallback: Photo?
         for url in key.urls {
             guard !Task.isCancelled, Date() < deadline else { return fallback }
             do {
@@ -174,14 +186,14 @@ actor ShopProductPhotoService {
                 guard let source = downsample(data, maxSide: key.maxSide), let cg = source.cgImage else { continue }
                 let isFirst = fallback == nil
                 if isFirst {
-                    let image = key.framed ? ShopPhotoFraming.framed(source) : source
-                    fallback = image
-                    await onPreview(image)
+                    let photo = Photo(image: key.framed ? ShopPhotoFraming.framed(source) : source, url: url)
+                    fallback = photo
+                    await onPreview(photo)
                     deadline = min(deadline, Date().addingTimeInterval(3))
                 }
                 guard !key.productOnly || looksLikeProductPhoto(cg) else { continue }
                 if isFirst { return fallback }
-                return key.framed ? ShopPhotoFraming.framed(source) : source
+                return Photo(image: key.framed ? ShopPhotoFraming.framed(source) : source, url: url)
             } catch is CancellationError { return nil }
             catch { continue }
         }

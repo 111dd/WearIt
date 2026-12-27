@@ -6,8 +6,13 @@ Newest first. Written by agents, for agents. Keep each entry short.
 
 
 
+## 2026-12-27 — Photos of a shop card page in place
+- **Did:** `ShopCardPhotos` (paging `ScrollView`) replaced the single card photo; `ShopProductPhotoService` streams `Photo` (image + address) so the pager knows which photo the first page chose and does not show it twice; `ShopLayout` switches `ShopPickCard` between large, grid and list.
+- **Why:** seeing another angle meant opening the details page, and one card per screen is not how everyone wants to browse.
+- **Watch:** most products have 3 to 7 photos, some over 50. Every page that holds an image costs memory and a place in the download queue, so keep `isNear` / `isUrgent` and ask for a `side` that fits the layout (1200 / 640 / 480). The tap is a gesture on the pager, not a `Button` around it.
+
 ## 2026-12-27 — A shop card is about the item
-- **Did:** `ShopPickCard` is a full-width photo with the text and buttons under it; `ShopProductImage(isCard: true)` asks for a sharper photo with the item centered (`ShopPhotoFraming`) and drops it when the card scrolls away.
+- **Did:** `ShopPickCard` is a full-width photo with the text and buttons under it; the card photo (now `ShopCardPhotos`) asks for a sharper photo with the item centered (`ShopPhotoFraming`) and drops it when the card scrolls away.
 - **Why:** the item was 104 pt wide next to six lines of text, and shops leave different margins, so items looked small and off-center.
 - **Watch:** card photos are about 4 MB each when decoded: keep the `onDisappear` release and the service's cache limit. The crop runs only on a plain background and never crops a side where the photo already cuts the item; when unsure it only trims the 3:4 shop photo to the 4:5 card. Keep the low contrast limit, or white clothes on white are cropped to their print.
 

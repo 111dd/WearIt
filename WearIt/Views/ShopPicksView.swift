@@ -477,6 +477,8 @@ struct ShopPicksView: View {
     @Query private var upcomingPlans: [DayPlan]
 
     @AppStorage("shop.includeNextSeasonDeals") private var includeNextSeasonDeals = false
+    @AppStorage("shop.layout") private var chosenLayout: ShopLayout = .large
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var personalFilters = ShopResultFilters()
     @State private var browseFilters = ShopResultFilters()
     @State private var picks: [PurchaseScorer.Pick] = []
@@ -691,7 +693,8 @@ struct ShopPicksView: View {
         .navigationTitle(String(localized: isRoot ? "tab_shopping" : "shop_title"))
         .modifier(ShopNavigationStyle(isRoot: isRoot))
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !dynamicTypeSize.isAccessibilitySize { layoutMenu }
                 preferencesMenu
             }
         }
@@ -794,6 +797,23 @@ struct ShopPicksView: View {
         }
         .onChange(of: browseQuery) { _, _ in browseLimit = 60 }
         .onChange(of: browsePreferences) { _, _ in browseLimit = 60 }
+    }
+
+    /// Very large text only fits the large card.
+    private var layout: ShopLayout { dynamicTypeSize.isAccessibilitySize ? .large : chosenLayout }
+
+    private var layoutMenu: some View {
+        Menu {
+            Picker(String(localized: "wardrobe_layout_title"), selection: $chosenLayout) {
+                ForEach(ShopLayout.allCases) { option in
+                    Label(option.title, systemImage: option.icon).tag(option)
+                }
+            }
+        } label: {
+            Image(systemName: chosenLayout.icon)
+        }
+        .accessibilityLabel(String(localized: "wardrobe_layout_title"))
+        .accessibilityValue(chosenLayout.title)
     }
 
     private var preferencesMenu: some View {
@@ -998,19 +1018,26 @@ struct ShopPicksView: View {
     }
 
     private var pickList: some View {
-        LazyVStack(spacing: DS.Spacing.lg) {
-            if mode == .browse {
-                ForEach(browseSections) { section in
-                    Label(section.category.title, systemImage: section.category.icon)
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, DS.Spacing.sm)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(section.picks) { pick in pickCard(pick) }
-                }
-            } else {
-                ForEach(shown) { pick in
-                    pickCard(pick).modifier(ShopImpressionVisibility(productID: pick.id, enabled: countsImpressions))
+        let isGrid = layout == .grid
+        let columns = [isGrid ? GridItem(.adaptive(minimum: 150), spacing: DS.Spacing.sm, alignment: .top) : GridItem(.flexible())]
+        return VStack(spacing: DS.Spacing.md) {
+            LazyVGrid(columns: columns, spacing: layout == .large ? DS.Spacing.lg : DS.Spacing.sm) {
+                if mode == .browse {
+                    ForEach(browseSections) { section in
+                        Section {
+                            ForEach(section.picks) { pick in pickCard(pick) }
+                        } header: {
+                            Label(section.category.title, systemImage: section.category.icon)
+                                .font(.headline)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, DS.Spacing.sm)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                    }
+                } else {
+                    ForEach(shown) { pick in
+                        pickCard(pick).modifier(ShopImpressionVisibility(productID: pick.id, enabled: countsImpressions))
+                    }
                 }
             }
             if mode == .browse, shown.count >= browseLimit {
@@ -1047,6 +1074,7 @@ struct ShopPicksView: View {
             garments: garments,
             preferProductOnlyPhotos: mode == .browse ? browsePreferences.preferProductOnlyPhotos : (profile?.shoppingPreferences.preferProductOnlyPhotos ?? true),
             isSaved: feedback.has(.saved, pick.id),
+            layout: layout,
             onOpen: { open(pick) },
             onToggleSave: { toggleSave(pick) },
             onDismiss: { record(.dismissed, pick) },
@@ -1550,11 +1578,32 @@ private struct ShopPreferenceFields: View {
 
 // MARK: - Card
 
+/// How the Shopping tab shows its products. The user's choice.
+enum ShopLayout: String, CaseIterable, Identifiable {
+    case large, grid, list
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .large: return String(localized: "shop_layout_large")
+        case .grid: return String(localized: "shop_layout_grid")
+        case .list: return String(localized: "shop_layout_list")
+        }
+    }
+    var icon: String {
+        switch self {
+        case .large: return "rectangle.portrait"
+        case .grid: return "square.grid.2x2"
+        case .list: return "list.bullet"
+        }
+    }
+}
+
 struct ShopPickCard: View {
     let pick: PurchaseScorer.Pick
     let garments: [Garment]
     let preferProductOnlyPhotos: Bool
     let isSaved: Bool
+    var layout: ShopLayout = .large
     var onOpen: () -> Void
     var onToggleSave: () -> Void
     var onDismiss: () -> Void
@@ -1568,8 +1617,23 @@ struct ShopPickCard: View {
     var onShowCompanionDetails: (PurchaseScorer.Pick) -> Void
 
     var body: some View {
+        Group {
+            switch layout {
+            case .large: large
+            case .grid: tile
+            case .list: row
+            }
+        }
+        .contextMenu {
+            Button(action: onShowDetails) { Label(String(localized: "shop_details_title"), systemImage: "photo.on.rectangle") }
+            Button(action: onOpen) { Label(String(localized: "shop_action_open"), systemImage: "arrow.up.right.square") }
+            feedbackActions
+        }
+    }
+
+    private var large: some View {
         VStack(alignment: .leading, spacing: 0) {
-            photo
+            photos(side: 1200).overlay(alignment: .topTrailing) { saveButton.padding(DS.Spacing.sm) }
             VStack(alignment: .leading, spacing: DS.Spacing.sm) {
                 info
                 actions
@@ -1590,56 +1654,128 @@ struct ShopPickCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
         .contentSurface()
-        .contextMenu {
-            Button(action: onShowDetails) { Label(String(localized: "shop_details_title"), systemImage: "photo.on.rectangle") }
-            Button(action: onOpen) { Label(String(localized: "shop_action_open"), systemImage: "arrow.up.right.square") }
-            Button(action: onBought) { Label(String(localized: "shop_action_bought"), systemImage: "bag.badge.plus") }
-            Button(role: .destructive, action: onDismiss) { Label(String(localized: "shop_action_dismiss"), systemImage: "hand.thumbsdown") }
-        }
         // One readable column on iPad.
         .frame(maxWidth: 520)
         .frame(maxWidth: .infinity)
     }
 
-    /// The item fills the width of the card. Only the corners carry controls, so nothing covers it.
-    private var photo: some View {
-        let count = photoCount
-        return Button(action: onShowDetails) {
-            ShopProductImage(product: pick.product, preferProductOnly: preferProductOnlyPhotos, canRetry: false, isCard: true)
-                .aspectRatio(ShopPhotoFraming.cardAspect, contentMode: .fit)
+    /// Two or more to a row: the photo, what it is and what it costs.
+    private var tile: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            photos(side: 640).overlay(alignment: .topTrailing) { saveButton.padding(DS.Spacing.xxs) }
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                summary(reservesTitleSpace: true)
+                HStack(spacing: DS.Spacing.xs) {
+                    smallOpenButton
+                    moreMenu
+                }
+            }
+            .padding(DS.Spacing.xs)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+        .contentSurface()
+    }
+
+    /// The most products on one screen, with a small photo.
+    private var row: some View {
+        HStack(alignment: .top, spacing: DS.Spacing.sm) {
+            photos(side: 480)
+                .frame(width: 116)
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                summary(reservesTitleSpace: false)
+                Spacer(minLength: 0)
+                HStack(spacing: DS.Spacing.xs) {
+                    smallOpenButton
+                    saveButton
+                    moreMenu
+                }
+            }
+        }
+        .padding(DS.Spacing.sm)
+        .contentSurface()
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func photos(side: Int) -> some View {
+        ShopCardPhotos(product: pick.product, preferProductOnly: preferProductOnlyPhotos, side: side, onOpen: onShowDetails)
+    }
+
+    private var saveButton: some View {
+        Button(action: onToggleSave) {
+            Image(systemName: isSaved ? "heart.fill" : "heart")
+                .font((layout == .large ? Font.body : .subheadline).weight(.semibold))
+                .foregroundStyle(isSaved ? DS.Accent.love : Color.primary)
+                .frame(width: layout == .large ? 44 : 34, height: layout == .large ? 44 : 34)
+                .background(DS.Surface.content.opacity(0.9), in: Circle())
+                .overlay { Circle().strokeBorder(Color.primary.opacity(0.08)) }
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(pick.product.title + ", " + (count > 1
-            ? String(format: String(localized: "shop_details_all_photos_format"), count)
-            : String(localized: "shop_details_title")))
-        .overlay(alignment: .bottomTrailing) {
-            if count > 1 {
-                Label("\(count)", systemImage: "photo.on.rectangle")
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
-                    .padding(.horizontal, DS.Spacing.xs)
-                    .padding(.vertical, DS.Spacing.xxs)
-                    .background(DS.Surface.content.opacity(0.9), in: Capsule())
-                    .padding(DS.Spacing.sm)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+        .accessibilityLabel(String(localized: isSaved ? "shop_action_unsave" : "shop_action_save"))
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            feedbackActions
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.primary)
+                .frame(width: 34, height: 34)
+                .background(Color.secondary.opacity(0.1), in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .overlay(alignment: .topTrailing) {
-            Button(action: onToggleSave) {
-                Image(systemName: isSaved ? "heart.fill" : "heart")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(isSaved ? DS.Accent.love : Color.primary)
-                    .frame(width: 44, height: 44)
-                    .background(DS.Surface.content.opacity(0.9), in: Circle())
-                    .overlay { Circle().strokeBorder(Color.primary.opacity(0.08)) }
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .padding(DS.Spacing.sm)
-            .accessibilityLabel(String(localized: isSaved ? "shop_action_unsave" : "shop_action_save"))
+        .accessibilityLabel(String(localized: "garment_more_options"))
+    }
+
+    @ViewBuilder private var feedbackActions: some View {
+        Button(action: onBought) { Label(String(localized: "shop_action_bought"), systemImage: "bag.badge.plus") }
+        Button(role: .destructive, action: onDismiss) { Label(String(localized: "shop_action_dismiss"), systemImage: "hand.thumbsdown") }
+    }
+
+    private var smallOpenButton: some View {
+        Button(action: onOpen) {
+            Text(String(localized: "shop_action_open"))
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(DS.Accent.onFill)
+                .padding(.horizontal, DS.Spacing.xs)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(Color.accentColor, in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+    }
+
+    /// The short text of a tile or a row.
+    private func summary(reservesTitleSpace: Bool) -> some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.xxxs) {
+            Text(pick.intent == .nextSeason ? String(localized: "shop_filter_next_season") : sourceLine)
+                .font(.caption2)
+                .foregroundStyle(pick.intent == .nextSeason ? Color.accentColor : Color.secondary)
+                .lineLimit(1)
+            Text(pick.product.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2, reservesSpace: reservesTitleSpace)
+            HStack(spacing: DS.Spacing.xs) {
+                if let price = pick.product.priceText {
+                    Text(price).font(.subheadline.weight(.semibold))
+                }
+                if let percent = pick.product.discountPercent {
+                    Text("-\(percent)%")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            ShopMatchBadge(match: pick.match)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Name, price, fit and the best reason. The other reasons, the estimated wears and the size
@@ -1751,15 +1887,6 @@ struct ShopPickCard: View {
             .frame(maxWidth: .infinity, minHeight: 48)
             .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: DS.Radius.button, style: .continuous))
         }
-    }
-
-    private var photoCount: Int {
-        let raw = (pick.product.item.images ?? []) + [pick.product.imageURL?.absoluteString].compactMap { $0 }
-        return Set(raw.compactMap { value -> URL? in
-            guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-                  url.host != nil else { return nil }
-            return url
-        }).count
     }
 }
 
@@ -1921,8 +2048,6 @@ struct ShopProductImage: View {
     let product: ShopProduct
     var preferProductOnly = true
     var canRetry = true
-    /// The large photo of a card, with the item centered and no border around it.
-    var isCard = false
     @State private var image: UIImage?
     @State private var isLoading = true
     @State private var retry = 0
@@ -1934,12 +2059,12 @@ struct ShopProductImage: View {
         ZStack {
             Color(.secondarySystemBackground)
             if let image {
-                Image(uiImage: image).resizable().scaledToFit().padding(isCard ? 0 : 4)
+                Image(uiImage: image).resizable().scaledToFit().padding(4)
             } else if isLoading {
                 ProgressView().accessibilityLabel(String(localized: "shop_loading"))
             } else {
                 VStack(spacing: 4) {
-                    Image(systemName: product.category.icon).font(isCard ? .largeTitle : .body).foregroundStyle(.secondary)
+                    Image(systemName: product.category.icon).foregroundStyle(.secondary)
                     if canRetry {
                         Button { retry += 1 } label: { Image(systemName: "arrow.clockwise").frame(minWidth: 44, minHeight: 44) }
                             .buttonStyle(.borderless)
@@ -1952,17 +2077,15 @@ struct ShopProductImage: View {
             image = nil; isLoading = true
             defer { if !Task.isCancelled { isLoading = false } }
             for attempt in 0..<2 {
-                let stream = await ShopProductPhotoService.shared.images(for: product, preferProductOnly: preferProductOnly, forCard: isCard)
+                let stream = await ShopProductPhotoService.shared.images(for: product, preferProductOnly: preferProductOnly)
                 for await photo in stream {
                     guard !Task.isCancelled else { return }
-                    image = photo
+                    image = photo.image
                 }
                 if image != nil || Task.isCancelled { return }
                 if attempt == 0 { try? await Task.sleep(for: .seconds(3)) }
             }
         }
-        // A long list of large photos would fill the memory; the service still has the recent ones.
-        .onDisappear { if isCard { image = nil; isLoading = true } }
     }
 }
 
