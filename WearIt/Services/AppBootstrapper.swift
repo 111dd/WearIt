@@ -59,9 +59,10 @@ final class AppBootstrapper: ObservableObject {
             return base?.appending(path: "WearIt.store") ?? URL(fileURLWithPath: "/tmp/WearIt.store")
         }()
 
+        // The free build has no iCloud entitlement: keep its store on the device.
         let cfg = ModelConfiguration(
             url: storeURL,
-            cloudKitDatabase: .private("iCloud.com.dordavid.WearIt")
+            cloudKitDatabase: AppCapabilities.iCloud ? .private("iCloud.com.dordavid.WearIt") : .none
         )
 
         do {

@@ -53,21 +53,23 @@ struct SignInView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    SignInWithAppleButton(.signIn) { request in
-                        request.requestedScopes = [.fullName, .email]
-                    } onCompletion: { result in
-                        switch result {
-                        case .success(let authResult):
-                            auth.handleAuthorization(authResult, context: context)
-                            didCompleteOnboarding = true
-                            didSkipSignIn = false
-                        case .failure(let error):
-                            print("Sign in with Apple failed:", error.localizedDescription)
+                    if AppCapabilities.signInWithApple {
+                        SignInWithAppleButton(.signIn) { request in
+                            request.requestedScopes = [.fullName, .email]
+                        } onCompletion: { result in
+                            switch result {
+                            case .success(let authResult):
+                                auth.handleAuthorization(authResult, context: context)
+                                didCompleteOnboarding = true
+                                didSkipSignIn = false
+                            case .failure(let error):
+                                print("Sign in with Apple failed:", error.localizedDescription)
+                            }
                         }
+                        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                        .frame(height: 56)
+                        .clipShape(Capsule())
                     }
-                    .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-                    .frame(height: 56)
-                    .clipShape(Capsule())
 
                     Button {
                         didSkipSignIn = true

@@ -60,6 +60,13 @@ final class CloudKitSyncMonitor: ObservableObject {
         }
         lastAccountRefreshAt = now
 
+        // The free build is local-only; `CKContainer.default()` would trap there.
+        guard AppCapabilities.iCloud else {
+            updateIfChanged(&availabilityMessage, "iCloud is off in this development build.")
+            publishStatus(.notAvailable, immediate: true)
+            return
+        }
+
         do {
             let accountStatus = try await CKContainer.default().accountStatus()
             switch accountStatus {

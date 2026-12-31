@@ -6,7 +6,8 @@ import os
 final class CloudKitImageSyncService {
     static let shared = CloudKitImageSyncService()
 
-    private let database = CKContainer.default().privateCloudDatabase
+    /// nil in the free build: `CKContainer.default()` traps without the iCloud entitlement.
+    private let database: CKDatabase? = AppCapabilities.iCloud ? CKContainer.default().privateCloudDatabase : nil
     private let logger = Logger(subsystem: "WearIt", category: "CloudKitImages")
 
     private var inFlightUploads: Set<String> = []
@@ -17,7 +18,7 @@ final class CloudKitImageSyncService {
     private init() {}
 
     func enqueueUpload(garmentID: UUID, imagePath: String?) {
-        guard let imagePath else { return }
+        guard let imagePath, let database else { return }
         let recordName = recordName(for: garmentID)
         if inFlightUploads.contains(recordName) {
             if activeUploadPaths[garmentID] != imagePath {
@@ -94,7 +95,7 @@ final class CloudKitImageSyncService {
         thumbnailPath: String?,
         updateThumbnail: @escaping (String?) -> Void = { _ in }
     ) {
-        guard let imagePath else { return }
+        guard let imagePath, let database else { return }
         guard !ImageStore.fileExists(path: imagePath) else { return }
 
         let recordName = recordName(for: garmentID)
@@ -146,6 +147,7 @@ final class CloudKitImageSyncService {
     /// Deletes the garments' photo records from the user's iCloud ("delete all my data").
     func deleteImages(garmentIDs: [UUID]) async {
         for id in garmentIDs { pendingUploadPaths.removeValue(forKey: id) }
+        guard let database else { return }
         let ids = garmentIDs.map { CKRecord.ID(recordName: recordName(for: $0)) }
         // CloudKit takes at most 400 records per request.
         for start in stride(from: 0, to: ids.count, by: 400) {
