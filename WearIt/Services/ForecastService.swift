@@ -148,6 +148,8 @@ final class WeatherKitProvider: WeatherProvider {
 
     /// WeatherKit daily runs about 10 days ahead. Home forecasts ask for 3.
     func forecast(for location: CLLocation, days: Int) async throws -> [DayForecast] {
+        // No WeatherKit entitlement in the free build: callers fall back to Open-Meteo.
+        guard AppCapabilities.weatherKit else { throw URLError(.userAuthenticationRequired) }
         let limit = max(1, min(days, 10))
         // Request daily forecast from Apple WeatherKit
         let daily: Forecast<DayWeather> = try await appleWeatherService.weather(

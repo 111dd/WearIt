@@ -326,20 +326,22 @@ struct OnboardingView: View {
 
     private var signInButtons: some View {
         VStack(spacing: DS.Spacing.sm) {
-            SignInWithAppleButton(.continue) { request in
-                request.requestedScopes = [.fullName, .email]
-            } onCompletion: { result in
-                switch result {
-                case .success(let authorization):
-                    finish(signedIn: true)
-                    auth.handleAuthorization(authorization, context: context)
-                case .failure(let error):
-                    print("Sign in with Apple failed:", error.localizedDescription)
+            if AppCapabilities.signInWithApple {
+                SignInWithAppleButton(.continue) { request in
+                    request.requestedScopes = [.fullName, .email]
+                } onCompletion: { result in
+                    switch result {
+                    case .success(let authorization):
+                        finish(signedIn: true)
+                        auth.handleAuthorization(authorization, context: context)
+                    case .failure(let error):
+                        print("Sign in with Apple failed:", error.localizedDescription)
+                    }
                 }
+                .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                .frame(height: 52)
+                .clipShape(Capsule())
             }
-            .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-            .frame(height: 52)
-            .clipShape(Capsule())
 
             Button {
                 finish(signedIn: false)

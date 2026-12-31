@@ -138,7 +138,7 @@ struct RootView: View {
     }
 
     private var shouldShowSignInCTA: Bool {
-        didSkipSignIn && !auth.isSignedIn
+        AppCapabilities.signInWithApple && didSkipSignIn && !auth.isSignedIn
     }
 }
 

@@ -2,9 +2,10 @@
 
 Newest first. Written by agents, for agents. Keep each entry short.
 
-
-
-
+## 2026-12-31 — A build a free Apple ID can sign
+- **Did:** `FreeDev` configuration + "WearIt Free" scheme with its own bundle id, empty entitlements and `WEARIT_FREE` (`AppCapabilities`).
+- **Why:** with the membership expired, Xcode refused to sign iCloud, WeatherKit, Sign in with Apple, push and App Groups.
+- **Watch:** `CKContainer.default()` traps without the iCloud entitlement, so every CloudKit call must check `AppCapabilities.iCloud` first. Don't put the Personal Team ID in `project.pbxproj`; it comes from `WEARIT_FREE_TEAM` in `Secrets.xcconfig`.
 
 ## 2026-12-27 — Shopify shops: read /products.json, and check a shop from GitHub, not the container
 - **Did:** Renuar, Factory 54 and Story in `stores.json`; `probe_stores.py` reports robots, sitemaps, sample pages and a Shopify scan; `genderCollections`, `excludeProductTypePattern`, `SHOPIFY_PAGE_LIMIT`.
