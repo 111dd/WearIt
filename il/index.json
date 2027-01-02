@@ -1,0 +1,231 @@
+{
+ "version": 2,
+ "country": "IL",
+ "generatedAt": "2027-01-02T05:06:56+00:00",
+ "stores": [
+  {
+   "id": "terminalx",
+   "name": "Terminal X",
+   "base": "https://www.terminalx.com",
+   "items": 23926
+  },
+  {
+   "id": "castro",
+   "name": "Castro",
+   "base": "https://www.castro.com",
+   "items": 1836
+  },
+  {
+   "id": "renuar",
+   "name": "Renuar",
+   "base": "https://renuar.co.il",
+   "items": 1085
+  },
+  {
+   "id": "factory54",
+   "name": "Factory 54",
+   "base": "https://factory54.co.il",
+   "items": 11707
+  },
+  {
+   "id": "story",
+   "name": "Story",
+   "base": "https://storyonline.co.il",
+   "items": 2487
+  }
+ ],
+ "shards": [
+  {
+   "path": "shards/castro-men-0.json",
+   "store": "castro",
+   "audience": "men",
+   "items": 803,
+   "bytes": 1202399,
+   "hash": "3c5bcac634ec8d2f"
+  },
+  {
+   "path": "shards/castro-other-0.json",
+   "store": "castro",
+   "audience": "other",
+   "items": 68,
+   "bytes": 67551,
+   "hash": "a36b450102427e29"
+  },
+  {
+   "path": "shards/castro-women-0.json",
+   "store": "castro",
+   "audience": "women",
+   "items": 965,
+   "bytes": 1472524,
+   "hash": "c6da0a8313f950e5"
+  },
+  {
+   "path": "shards/factory54-men-0.json",
+   "store": "factory54",
+   "audience": "men",
+   "items": 2304,
+   "bytes": 3583492,
+   "hash": "f4217245c6962f0e"
+  },
+  {
+   "path": "shards/factory54-men-1.json",
+   "store": "factory54",
+   "audience": "men",
+   "items": 2369,
+   "bytes": 3676493,
+   "hash": "b56ef0f50a67ea93"
+  },
+  {
+   "path": "shards/factory54-other-0.json",
+   "store": "factory54",
+   "audience": "other",
+   "items": 2319,
+   "bytes": 3399133,
+   "hash": "b8b08617eca7ee17"
+  },
+  {
+   "path": "shards/factory54-women-0.json",
+   "store": "factory54",
+   "audience": "women",
+   "items": 2413,
+   "bytes": 3760901,
+   "hash": "3ca5cc54a0636c5c"
+  },
+  {
+   "path": "shards/factory54-women-1.json",
+   "store": "factory54",
+   "audience": "women",
+   "items": 2302,
+   "bytes": 3587663,
+   "hash": "9bbbbae0ce56dbba"
+  },
+  {
+   "path": "shards/renuar-men-0.json",
+   "store": "renuar",
+   "audience": "men",
+   "items": 539,
+   "bytes": 621280,
+   "hash": "b21490f082849634"
+  },
+  {
+   "path": "shards/renuar-women-0.json",
+   "store": "renuar",
+   "audience": "women",
+   "items": 546,
+   "bytes": 629746,
+   "hash": "ba6de82b5551b03c"
+  },
+  {
+   "path": "shards/story-men-0.json",
+   "store": "story",
+   "audience": "men",
+   "items": 1035,
+   "bytes": 1758950,
+   "hash": "1dc9a5d09fcf31b1"
+  },
+  {
+   "path": "shards/story-other-0.json",
+   "store": "story",
+   "audience": "other",
+   "items": 272,
+   "bytes": 446105,
+   "hash": "ace870e7d92334f8"
+  },
+  {
+   "path": "shards/story-women-0.json",
+   "store": "story",
+   "audience": "women",
+   "items": 1180,
+   "bytes": 1971874,
+   "hash": "3c246ab2a7a11736"
+  },
+  {
+   "path": "shards/terminalx-men-0.json",
+   "store": "terminalx",
+   "audience": "men",
+   "items": 2491,
+   "bytes": 4960636,
+   "hash": "18445a29ca4ceffe"
+  },
+  {
+   "path": "shards/terminalx-men-1.json",
+   "store": "terminalx",
+   "audience": "men",
+   "items": 2493,
+   "bytes": 4928763,
+   "hash": "7f4f1a6180f38903"
+  },
+  {
+   "path": "shards/terminalx-men-2.json",
+   "store": "terminalx",
+   "audience": "men",
+   "items": 2491,
+   "bytes": 4957061,
+   "hash": "36bed5fb9a75ba45"
+  },
+  {
+   "path": "shards/terminalx-other-0.json",
+   "store": "terminalx",
+   "audience": "other",
+   "items": 1404,
+   "bytes": 2663969,
+   "hash": "8a364afe4e7d3d3a"
+  },
+  {
+   "path": "shards/terminalx-women-0.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2177,
+   "bytes": 4117034,
+   "hash": "8d16a1ad6e5be773"
+  },
+  {
+   "path": "shards/terminalx-women-1.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2167,
+   "bytes": 4136846,
+   "hash": "117f8170a211b49d"
+  },
+  {
+   "path": "shards/terminalx-women-2.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2165,
+   "bytes": 4080352,
+   "hash": "6b72df76701cff98"
+  },
+  {
+   "path": "shards/terminalx-women-3.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2153,
+   "bytes": 4098288,
+   "hash": "97402932f2835cb0"
+  },
+  {
+   "path": "shards/terminalx-women-4.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2072,
+   "bytes": 3953758,
+   "hash": "2698ad63e784f89d"
+  },
+  {
+   "path": "shards/terminalx-women-5.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2070,
+   "bytes": 3938138,
+   "hash": "dc48ad8224c2efe8"
+  },
+  {
+   "path": "shards/terminalx-women-6.json",
+   "store": "terminalx",
+   "audience": "women",
+   "items": 2243,
+   "bytes": 4262026,
+   "hash": "e35c5c7cc560833e"
+  }
+ ]
+}

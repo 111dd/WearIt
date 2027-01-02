@@ -1,0 +1,116 @@
+{
+  "generatedAt": "2027-01-02T05:06:56+00:00",
+  "stores": {
+    "terminalx": {
+      "name": "Terminal X",
+      "status": "ok",
+      "source": "sitemap",
+      "items": 23926,
+      "productUrls": 107307,
+      "scheduled": 3600,
+      "attempted": 2418,
+      "fetched": 2416,
+      "refreshed": 2416,
+      "added": 166,
+      "failed": 2,
+      "notProducts": 0,
+      "waitingNew": 65589,
+      "notFetched": 8342,
+      "skipped": {
+        "kids": 6898,
+        "not-wearable": 163,
+        "gone": 65,
+        "not-product": 3,
+        "unavailable": 1139
+      },
+      "outOfTime": true,
+      "verifiedDiscounts": 12459,
+      "missingImages": 0,
+      "seconds": 5400,
+      "log": [
+        "shopify page 1 failed: HTTP Error 404: Not Found; using incremental sitemap fallback",
+        "page failed https://www.terminalx.com/r377980005: HTTP Error 404: Not Found",
+        "page failed https://www.terminalx.com/r379760004: HTTP Error 404: Not Found",
+        "time limit reached after 2418 of 3600 pages; the rest wait for the next run"
+      ]
+    },
+    "castro": {
+      "name": "Castro",
+      "status": "ok",
+      "source": "sitemap",
+      "items": 1836,
+      "productUrls": 3167,
+      "scheduled": 1200,
+      "attempted": 1200,
+      "fetched": 1200,
+      "refreshed": 1124,
+      "added": 161,
+      "failed": 0,
+      "notProducts": 76,
+      "waitingNew": 0,
+      "notFetched": 699,
+      "skipped": {
+        "not-wearable": 59,
+        "kids": 243,
+        "not-product": 237,
+        "unavailable": 93
+      },
+      "outOfTime": false,
+      "verifiedDiscounts": 1019,
+      "missingImages": 0,
+      "seconds": 4218,
+      "log": [
+        "shopify page 1 failed: Expecting value: line 1 column 1 (char 0); using incremental sitemap fallback"
+      ]
+    },
+    "renuar": {
+      "name": "Renuar",
+      "status": "ok",
+      "source": "shopify",
+      "items": 1085,
+      "products": 1086,
+      "skipped": {
+        "unavailable": 1
+      },
+      "log": [
+        "shopify: 1086 products"
+      ],
+      "seconds": 8
+    },
+    "factory54": {
+      "name": "Factory 54",
+      "status": "ok",
+      "source": "shopify",
+      "items": 11707,
+      "products": 14997,
+      "skipped": {
+        "kids": 94,
+        "unavailable": 3185,
+        "not-wearable": 11
+      },
+      "log": [
+        "department collections: 15313 products",
+        "shopify: 14997 products, 3189 left out by product type"
+      ],
+      "seconds": 190
+    },
+    "story": {
+      "name": "Story",
+      "status": "ok",
+      "source": "shopify",
+      "items": 2487,
+      "products": 2848,
+      "skipped": {
+        "unavailable": 168,
+        "kids": 193
+      },
+      "log": [
+        "shopify: 2848 products, 78 left out by product type"
+      ],
+      "seconds": 17
+    }
+  },
+  "shards": 24,
+  "items": 41041,
+  "legacyItems": 8000
+}
